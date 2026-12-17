@@ -1,0 +1,13 @@
+# Template only: gameport/video_shader.py copies Assets/ and Packages/ elsewhere before Unity opens them.
+# If someone opens this folder in Unity directly, keep what Unity creates out of git.
+/Library/
+/Temp/
+/Logs/
+/obj/
+/UserSettings/
+/ProjectSettings/
+/Assets/HelperBuild.unity
+/Packages/packages-lock.json
+*.meta
+*.csproj
+*.sln

@@ -1,0 +1,19 @@
+.DS_Store
+__pycache__/
+*.pyc
+
+# Downloaded and built tools, the user's own Steam and FMOD packages, caches
+tools/*/
+
+# Machine-specific settings
+converter/local.json
+
+# Game Porter app: build products
+app/build/
+
+# Optional games for the tests that use real ones; never commit game files
+samples/
+
+# Local agent settings
+.claude/
+.superpowers/

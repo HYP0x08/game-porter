@@ -1,0 +1,3 @@
+# The lifter's one dependency: iced-x86, an x86 disassembler (MIT license). Pinned by hash; installed into
+# tools/il2cpp/venv by converter/helpers/setup_il2cpp.sh.
+iced-x86==1.22.0 --hash=sha256:eff1fd2eafa58f043eca49c8e6f57148e970845398b11f6d367671074ec7be27

@@ -1,0 +1,620 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>How IL2CPP Route 2A Works — Game Porter</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --surface: #171a23;
+    --surface-2: #1e222e;
+    --border: #2c3242;
+    --text: #e6e9f0;
+    --muted: #9aa3b2;
+    --accent: #60a5fa;
+    --accent-soft: rgba(96, 165, 250, 0.14);
+    --green: #4ade80;
+    --green-soft: rgba(74, 222, 128, 0.14);
+    --amber: #fbbf24;
+    --amber-soft: rgba(251, 191, 36, 0.14);
+    --purple: #c084fc;
+    --purple-soft: rgba(192, 132, 252, 0.14);
+    --red: #f87171;
+    --red-soft: rgba(248, 113, 113, 0.14);
+    --code-bg: #11141c;
+    --radius: 10px;
+    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-2: #f1f5f9;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #475569;
+      --accent: #2563eb;
+      --accent-soft: rgba(37, 99, 235, 0.10);
+      --green: #16a34a;
+      --green-soft: rgba(22, 163, 74, 0.10);
+      --amber: #d97706;
+      --amber-soft: rgba(217, 119, 6, 0.12);
+      --purple: #9333ea;
+      --purple-soft: rgba(147, 51, 234, 0.10);
+      --red: #dc2626;
+      --red-soft: rgba(220, 38, 38, 0.10);
+      --code-bg: #f1f5f9;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 15.5px;
+    line-height: 1.65;
+  }
+
+  .wrap {
+    max-width: 880px;
+    margin: 0 auto;
+    padding: 36px 24px 80px;
+  }
+
+  header.hero {
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 24px;
+    margin-bottom: 28px;
+  }
+  .kicker {
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--accent);
+    margin-bottom: 8px;
+  }
+  h1 {
+    margin: 0 0 10px 0;
+    font-size: 30px;
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+  }
+  .lead {
+    margin: 0;
+    color: var(--muted);
+    font-size: 16px;
+  }
+
+  nav.toc {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 32px;
+    padding: 14px 16px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+  nav.toc a {
+    color: var(--text);
+    text-decoration: none;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: 6px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+  nav.toc a:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  section {
+    margin-bottom: 42px;
+  }
+  h2 {
+    font-size: 21px;
+    margin: 0 0 12px 0;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+    letter-spacing: -0.01em;
+  }
+  h3 {
+    font-size: 16px;
+    margin: 22px 0 8px 0;
+  }
+  p { margin: 0 0 12px 0; }
+  ul, ol { margin: 0 0 14px 0; padding-left: 22px; }
+  li { margin-bottom: 6px; }
+
+  code {
+    font-family: var(--font-mono);
+    font-size: 0.88em;
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+  pre {
+    margin: 12px 0 16px;
+    padding: 14px 16px;
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow-x: auto;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    line-height: 1.5;
+  }
+  pre code {
+    background: none;
+    border: none;
+    padding: 0;
+    font-size: inherit;
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 18px 20px;
+    margin: 14px 0;
+  }
+  .callout {
+    border-left: 4px solid var(--accent);
+    background: var(--accent-soft);
+    padding: 14px 18px;
+    border-radius: 0 var(--radius) var(--radius) 0;
+    margin: 16px 0;
+  }
+  .callout.warn {
+    border-left-color: var(--amber);
+    background: var(--amber-soft);
+  }
+  .callout.ok {
+    border-left-color: var(--green);
+    background: var(--green-soft);
+  }
+  .callout strong { display: block; margin-bottom: 4px; }
+
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 14px;
+    margin: 14px 0;
+  }
+  .box {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+  }
+  .box-title {
+    font-weight: 700;
+    font-size: 14.5px;
+    margin-bottom: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .badge {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  .b-ok { background: var(--green-soft); color: var(--green); }
+  .b-bad { background: var(--red-soft); color: var(--red); }
+  .b-info { background: var(--accent-soft); color: var(--accent); }
+  .b-purple { background: var(--purple-soft); color: var(--purple); }
+  .b-warn { background: var(--amber-soft); color: var(--amber); }
+
+  /* Visual diagrams */
+  .diagram {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 18px;
+    margin: 16px 0;
+  }
+  .diag-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    margin-bottom: 12px;
+  }
+  .pipe {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .pipe-step {
+    flex: 1 1 140px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+  }
+  .pipe-step .num {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--accent);
+    font-weight: 700;
+  }
+  .pipe-step .name {
+    font-weight: 700;
+    font-size: 13.5px;
+    margin: 2px 0 4px;
+  }
+  .pipe-step .sub {
+    font-size: 12px;
+    color: var(--muted);
+    line-height: 1.4;
+  }
+
+  /* Stack diagram */
+  .stack-viz {
+    max-width: 560px;
+    margin: 10px auto 4px;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+  }
+  .stack-band {
+    border: 1px solid var(--border);
+    padding: 10px 14px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+  }
+  .stack-band:first-child { border-radius: 8px 8px 0 0; }
+  .stack-band:last-child { border-radius: 0 0 8px 8px; }
+  .stack-band + .stack-band { border-top: none; }
+  .sb-player { background: var(--accent-soft); }
+  .sb-redzone { background: var(--surface-2); color: var(--muted); font-size: 11.5px; padding: 5px 14px; }
+  .sb-guest { background: var(--purple-soft); }
+  .sb-lifted { background: var(--green-soft); }
+  .stack-note {
+    text-align: center;
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 8px;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13.5px;
+    margin: 12px 0;
+  }
+  th, td {
+    text-align: left;
+    padding: 9px 10px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th {
+    font-size: 11.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+  }
+  tr:last-child td { border-bottom: none; }
+
+  .kpi-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 10px;
+    margin: 14px 0;
+  }
+  .kpi {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 14px 16px;
+  }
+  .kpi .v { font-size: 22px; font-weight: 800; line-height: 1.15; }
+  .kpi .l { font-size: 12px; color: var(--muted); margin-top: 4px; }
+
+  footer {
+    border-top: 1px solid var(--border);
+    padding-top: 18px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="hero">
+    <div class="kicker">Game Porter · Technical Deep Dive</div>
+    <h1>How IL2CPP Route 2A Works</h1>
+    <p class="lead">Translating a Windows x86-64 <code>GameAssembly.dll</code> into native Apple Silicon <code>arm64</code> machine code—without decompiling C#, without Rosetta, and without rebuilding the Unity project.</p>
+  </header>
+
+  <nav class="toc" aria-label="Table of contents">
+    <a href="#why">1. Why Route 2A?</a>
+    <a href="#overview">2. Two-Phase Architecture</a>
+    <a href="#lifter">3. The Lifter (x86-64 → C)</a>
+    <a href="#pehost">4. The Runtime (pehost)</a>
+    <a href="#hard-parts">5. The 4 Hard Problems</a>
+    <a href="#numbers">6. Real Numbers &amp; Limits</a>
+  </nav>
+
+  <!-- SECTION 1 -->
+  <section id="why">
+    <h2>1. The Problem &amp; Why We Chose Route 2A</h2>
+    <p>When a Unity game uses the <strong>Mono</strong> backend (like Hollow Knight or Handshakes), its game logic ships as portable .NET bytecode in <code>Managed/*.dll</code>. Unity's Mac arm64 Mono player can run those exact Windows DLLs natively—we only swap the player binary and translate the shaders to Metal.</p>
+    <p>When a Unity game uses <strong>IL2CPP</strong>, there is no <code>Managed/</code> folder. At build time, Unity converted all C# code (game scripts + .NET standard library) into C++, compiled it with MSVC alongside <code>libil2cpp</code>, the Boehm garbage collector, and the MSVC C/C++ runtime, and linked everything into a single <strong>Windows x86-64 native binary: <code>GameAssembly.dll</code></strong> (plus a metadata file, <code>global-metadata.dat</code>).</p>
+
+    <div class="grid-2">
+      <div class="box">
+        <div class="box-title">Route 2B: Decompile back to C# / IL <span class="badge b-bad">Rejected (Measured)</span></div>
+        <p style="color:var(--muted);font-size:13.5px;">Use a tool like <code>Cpp2IL</code> to recover <code>Assembly-CSharp.dll</code> from <code>GameAssembly.dll</code> + <code>global-metadata.dat</code>, then run it on Mac Mono.</p>
+        <p style="font-size:13.5px;margin:0;"><strong>Why it failed on Lantern Run:</strong> MSVC heavily inlined getters, small methods, and even <code>List&lt;T&gt;.Add</code> across classes. Cpp2IL lost every <code>try/catch</code> and coroutine <code>switch</code>. Only <strong>5.5%</strong> of the game's IL bytes survived intact; 0 of the real gameplay methods compiled on Mono.</p>
+      </div>
+      <div class="box">
+        <div class="box-title">Route 2A: Static Binary Translation <span class="badge b-ok">Chosen &amp; Working</span></div>
+        <p style="color:var(--muted);font-size:13.5px;">Don't recover C# at all. Translate the entire Windows x86-64 <code>GameAssembly.dll</code> straight into portable C, compile it with Apple's <code>clang</code> for <code>arm64</code>, and wrap it in a tiny Windows-compatibility host (<code>pehost</code>).</p>
+        <p style="font-size:13.5px;margin:0;"><strong>Why it works so well:</strong> It preserves exact MSVC compiler behavior, translates <code>libil2cpp</code> itself so <code>global-metadata.dat</code> works unchanged for any Unity version, and runs natively on Apple Silicon at near-stock speed.</p>
+      </div>
+    </div>
+
+    <div class="callout ok">
+      <strong>The key mental model</strong>
+      Think of Route 2A like an ahead-of-time Rosetta + minimal Wine that lives <em>inside</em> <code>GameAssembly.dylib</code>. None of the Windows x86-64 machine code ever executes—the DLL stays on disk purely as read-only data (strings, tables, constants, metadata), while every function runs as freshly compiled arm64 code inside Unity's official Mac IL2CPP player.
+    </div>
+  </section>
+
+  <!-- SECTION 2 -->
+  <section id="overview">
+    <h2>2. Two-Phase Architecture: Convert Time vs. Run Time</h2>
+    <p>Route 2A splits the work into two clean stages orchestrated by <code>converter/gameport/il2cpp.py</code>.</p>
+
+    <div class="diagram">
+      <div class="diag-title">Phase A · At Conversion Time (runs once on your Mac, ~64 s for Lantern Run)</div>
+      <div class="pipe">
+        <div class="pipe-step">
+          <div class="num">STEP 1</div>
+          <div class="name">Generate Glue</div>
+          <div class="sub"><code>gen_bridges.py</code> writes Win64↔arm64 shims for ~200 Win32 stand-ins. <code>gen_api.py</code> reads Unity's <code>il2cpp-api-functions.h</code> to emit 241 <code>il2cpp_*</code> exports.</div>
+        </div>
+        <div class="pipe-step">
+          <div class="num">STEP 2 · ~12 s</div>
+          <div class="name">Lift DLL → C</div>
+          <div class="sub"><code>lift/lift.py</code> (using <code>iced-x86</code>) discovers every function in <code>GameAssembly.dll</code> and emits ~73 C files (<code>lifted_NNN.c</code>) + a sorted dispatch table.</div>
+        </div>
+        <div class="pipe-step">
+          <div class="num">STEP 3 · ~49 s</div>
+          <div class="name">Compile arm64</div>
+          <div class="sub">Apple <code>clang -arch arm64 -DLIFT_TSO -O1</code> compiles all lifted C shards + <code>pehost/src/*.c</code> across all CPU cores and links with <code>-lffi</code>.</div>
+        </div>
+        <div class="pipe-step">
+          <div class="num">STEP 4</div>
+          <div class="name">Bundle App</div>
+          <div class="sub"><code>assemble.py</code> puts <strong>both</strong> <code>GameAssembly.dylib</code> and the untouched <code>GameAssembly.dll</code> into <code>Contents/Frameworks/</code> of Unity's Mac IL2CPP player.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="diagram">
+      <div class="diag-title">Phase B · At Runtime (when you open the converted .app)</div>
+      <div class="pipe">
+        <div class="pipe-step">
+          <div class="num">1. LOAD</div>
+          <div class="name">Mac UnityPlayer</div>
+          <div class="sub">Unity's native arm64 player loads <code>GameAssembly.dylib</code> and calls <code>il2cpp_set_data_dir</code>, <code>il2cpp_init</code>, etc.</div>
+        </div>
+        <div class="pipe-step">
+          <div class="num">2. LAZY INIT</div>
+          <div class="name">pehost Maps DLL</div>
+          <div class="sub">On the first <code>il2cpp_*</code> call, <code>pehost</code> maps <code>GameAssembly.dll</code> into RAM (non-executable!), applies relocations, binds imports, and runs lifted <code>DllMain</code>.</div>
+        </div>
+        <div class="pipe-step">
+          <div class="num">3. EXECUTE</div>
+          <div class="name">Native arm64 Code</div>
+          <div class="sub">Every game &amp; <code>libil2cpp</code> function runs as compiled arm64 C. OS calls go to <code>pehost</code>; engine calls cross to <code>UnityPlayer</code> via <code>libffi</code>.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 3 -->
+  <section id="lifter">
+    <h2>3. Inside the Lifter (<code>converter/il2cpp/lift/</code>)</h2>
+    <p>The lifter is a ~2,500-line Python package that reads a Windows PE32+ binary and turns every reachable x86-64 function into a standalone C function.</p>
+
+    <h3>Step 3.1 — Finding Every Function (<code>pe.py</code>, <code>cfg.py</code>, <code>eh.py</code>)</h3>
+    <p>You can't just disassemble bytes linearly from start to finish: MSVC embeds <strong>switch jump tables</strong> right inside code sections, and splits functions into shrink-wrapped chunks. So the lifter uses multi-source discovery iterated to a fixed point:</p>
+    <ul>
+      <li><strong><code>.pdata</code> table:</strong> Windows x64 requires unwind metadata for almost every non-leaf function. <code>pe.py</code> merges chained fragments (<code>UNW_FLAG_CHAININFO</code>) back into their parent function.</li>
+      <li><strong>Exports, entry point &amp; relocations:</strong> Every exported symbol, <code>DllMain</code>, and every code address referenced in <code>.reloc</code> (vtables, IL2CPP method-pointer tables).</li>
+      <li><strong>Recursive descent + switch tables:</strong> Follows branches and direct calls, recognizes MSVC's <code>mov r32, [base + idx*4 + table]</code> jump-table idioms, and emits clean C <code>switch</code> blocks instead of decoding data as instructions (269 tables in Lantern Run).</li>
+      <li><strong>Exception continuations (<code>eh.py</code>):</strong> Parses MSVC's compressed <code>FuncInfo4</code> tables to turn every <code>catch</code> resume address into a valid lifted function entry (1,239 continuations in Lantern Run).</li>
+    </ul>
+
+    <h3>Step 3.2 — What Generated Lifted C Actually Looks Like (<code>sem.py</code>, <code>lift_rt.h</code>)</h3>
+    <p>Each guest function gets a C function named after its virtual address, taking a pointer to the thread's virtual x86-64 register file (<code>cpu_t</code>). Inside the function, guest registers and CPU flags are copied into <strong>local C variables</strong> so <code>clang</code> keeps them in real Apple Silicon registers and optimizes away dead flag calculations:</p>
+
+<pre><code>// Conceptual view of a lifted x86-64 function in lifted_NNN.c:
+void F_1801a2040(cpu_t *restrict c) {
+    // 1. Pull guest registers into C locals (clang maps these to arm64 x0..x28)
+    uint64_t rax = c->r[0], rcx = c->r[1], rdx = c->r[2], rsp = c->r[4];
+    ...
+
+    // 2. Identity-mapped memory: guest pointers ARE host pointers!
+    //    Non-stack shared loads use RH64 (LDAPR under -DLIFT_TSO)
+    uint64_t r8 = RH64(rcx + 0x18);
+
+    // 3. Lazy flag elimination: "cmp r8, rdx; jl L_target" becomes a direct C branch
+    if ((int64_t)r8 < (int64_t)rdx) goto L_1801a2068;
+
+    // 4. Direct call: push guest return address, sync locals to cpu_t, call target C fn
+    rsp -= 8; W64(rsp, IMG + 0x1a2060);
+    SYNC_OUT();
+    F_18014b100(c);          // direct C call! (Indirect calls look up lift_entry_rva[])
+    SYNC_IN();
+    ...
+}</code></pre>
+
+    <h3>Step 3.3 — Why the Lifter Doesn't Need AVX or a Software MMU</h3>
+    <ul>
+      <li><strong>Identity-mapped memory:</strong> Because both Windows x64 and macOS arm64 are 64-bit little-endian with 8-byte pointers, a guest pointer is literally a valid host pointer. The only twist is base address: Windows prefers <code>0x180000000</code>, which collides with macOS's dyld shared cache, so <code>pehost</code> relocates the image (e.g. to <code>0x300000000</code>) and all lifted code computes addresses relative to <code>IMG</code>.</li>
+      <li><strong>CPUID masking:</strong> When the MSVC CRT or <code>baselib</code> executes <code>cpuid</code>, <code>pehost</code> reports only SSE2/SSE3 + POPCNT + CMPXCHG16B. That steers the CRT onto its SSE2 paths so AVX/FMA code is never entered. (In Lantern Run's generated <code>il2cpp</code> section, there were 0 AVX and 0 x87 instructions anyway.)</li>
+      <li><strong>Indirect calls:</strong> Virtual methods and delegates jump through function pointers stored in memory. <code>pehost</code> binary-searches the sorted <code>lift_entry_rva[]</code> table (or detects if the target is a Win32 import / Mac icall) and dispatches accordingly.</li>
+    </ul>
+  </section>
+
+  <!-- SECTION 4 -->
+  <section id="pehost">
+    <h2>4. Inside <code>pehost</code> (<code>converter/il2cpp/pehost/</code>)</h2>
+    <p>Lifted code still thinks it is running inside a Windows process. <code>pehost</code> is the ~5,000-line C runtime linked into <code>GameAssembly.dylib</code> that makes that illusion seamless.</p>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Subsystem</th>
+          <th>Source Files</th>
+          <th>What It Does</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>PE Loader &amp; TEB</strong></td>
+          <td><code>pe.c</code>, <code>teb.c</code></td>
+          <td>Maps <code>GameAssembly.dll</code> sections (RW/R only—never executable), applies <code>.reloc</code> fixups, binds IAT entries to bridges/traps, and maintains a per-thread Windows TEB/PEB for <code>gs:</code> accesses, TLS/FLS, and <code>GetLastError</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>Win32 &amp; baselib Stand-ins</strong></td>
+          <td><code>k32_mem.c</code>, <code>k32_file.c</code>, <code>k32_thread.c</code>, <code>k32_sync.c</code>, <code>k32_proc.c</code>, <code>k32_nls.c</code>, <code>baselib.c</code>, <code>other_dlls.c</code></td>
+          <td>Implements 198 of Lantern Run's 209 imports on macOS/POSIX: virtual memory (4 KB Windows page bookkeeping over 16 KB arm64 pages), files (accepts both <code>\</code> and <code>/</code>; maps Known Folders to <code>~/.config</code> / <code>~/.local/share</code>), threads + signal-based suspend/resume for GC, SRWLocks/futexes, timers, crypto random.</td>
+        </tr>
+        <tr>
+          <td><strong>UnityPlayer → DLL Exports</strong></td>
+          <td><code>lib.c</code>, <code>tools/gen_api.py</code></td>
+          <td>Exports the 241 <code>il2cpp_*</code> symbols from Unity's <code>il2cpp-api-functions.h</code>. Adopts any UnityPlayer thread on first call, converts Mac paths to <code>Z:\...</code>, and invokes lifted exports via <code>GCALL</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>DLL → UnityPlayer Icalls</strong></td>
+          <td><code>foreign.c</code></td>
+          <td>Bridges calls going <em>out</em> from lifted code to native arm64 engine functions registered with <code>il2cpp_add_internal_call</code>, using IL2CPP metadata + <code>libffi</code>.</td>
+        </tr>
+        <tr>
+          <td><strong>Native SEH / FH4 Unwinder</strong></td>
+          <td><code>seh.c</code>, <code>native_eh.c</code></td>
+          <td>Handles <code>RaiseException</code> and C# <code>try/catch</code> unwinding across both lifted frames and intervening Mac frames.</td>
+        </tr>
+        <tr>
+          <td><strong>Diagnostics &amp; Traps</strong></td>
+          <td><code>crash.c</code>, <code>tools/pdb_symbols.py</code></td>
+          <td>Any unimplemented Windows import or unsupported x86 instruction hits an explicit trap that logs the exact DLL/function name and guest call stack instead of silently corrupting memory.</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- SECTION 5 -->
+  <section id="hard-parts">
+    <h2>5. The Four Hard Problems (and the Clever Tricks That Solved Them)</h2>
+
+    <div class="card">
+      <div class="box-title">Problem 1 · x86 vs. ARM64 Memory Ordering (TSO) <span class="badge b-ok">+0.6% CPU</span></div>
+      <p>x86-64 has <strong>Total Store Order (TSO)</strong>: loads don't reorder past loads, stores don't reorder past stores. Because of that, MSVC compiles C# <code>volatile</code> and acquire/release atomics into ordinary <code>mov</code> instructions. ARM64 has a much weaker memory model—reordering those loads/stores on Apple Silicon causes rare, brutal multithreading and GC bugs.</p>
+      <p style="margin:0;"><strong>Fix:</strong> The lifter classifies every integer memory access that isn't stack-local (<code>rsp</code>) or thread-local (<code>gs:</code>) as shared (<code>RH</code>/<code>WH</code>). With <code>-DLIFT_TSO</code> (on by default), those compile to ARM64's <code>LDAPR</code> (load-acquire) and <code>STLR</code> (store-release) instructions, with a plain+fence fallback for accesses crossing a 16-byte boundary (like <code>memcmp</code>). On Apple Silicon, hardware support makes this cost just <strong>+0.6% CPU</strong>.</p>
+    </div>
+
+    <div class="card">
+      <div class="box-title">Problem 2 · Boehm Garbage Collector Stack Scanning <span class="badge b-purple">ph_run_below</span></div>
+      <p>IL2CPP uses the conservative <strong>Boehm GC</strong>. To collect garbage, it suspends every managed thread (<code>SuspendThread</code> + <code>GetThreadContext</code>) and scans memory from the thread's stack pointer up to its stack top looking for pointers to C# objects.</p>
+      <p>The catch: Unity's threads are native macOS pthreads, so UnityPlayer frames live on the native arm64 stack, lifted C functions push their locals onto the native arm64 stack, <em>and</em> lifted x86-64 code also uses a simulated guest stack (<code>rsp</code>). If those stacks lived in separate memory regions, Boehm GC would miss live objects and free memory out from under the game!</p>
+      <p><strong>Fix:</strong> At the outermost call from a UnityPlayer thread into <code>GameAssembly.dylib</code>, a 14-instruction arm64 assembly trampoline (<code>_ph_run_below</code> in <code>lib.c</code>) moves the native <code>sp</code> down by up to 2 MB and places the guest stack right inside that gap:</p>
+
+      <div class="stack-viz">
+        <div class="stack-band sb-player"><span>High addr · Native Stack Top</span><span><strong>Mac UnityPlayer frames</strong> (may hold managed refs)</span></div>
+        <div class="stack-band sb-redzone"><span>256-byte red zone</span><span>← <code>guest_top</code></span></div>
+        <div class="stack-band sb-guest"><span>Carved gap (≤ 2 MB)</span><span><strong>Simulated x86-64 Guest Stack</strong> (<code>c-&gt;r[4] / rsp</code>)</span></div>
+        <div class="stack-band sb-lifted"><span>Low addr · Host <code>sp</code></span><span><strong>Lifted C arm64 Frames</strong> + signal-saved registers</span></div>
+      </div>
+      <div class="stack-note">When GC suspends the thread, scanning one contiguous range <code>[host_sp .. stack_top]</code> automatically finds every root in all three layers!</div>
+    </div>
+
+    <div class="card">
+      <div class="box-title">Problem 3 · Engine Icalls Across Two Incompatible ABIs <span class="badge b-info">libffi + Reflection</span></div>
+      <p>Unity's C++ engine exposes hundreds of native functions to C# via <code>il2cpp_add_internal_call</code> (e.g., <code>PhysicsScene2D::BoxCast_Internal_Injected</code>). When lifted code calls one, its arguments sit in Windows x64 locations (<code>rcx, rdx, r8, r9, xmm0..3</code>, structs &gt;8 bytes passed by hidden pointer). But the Mac <code>UnityPlayer</code> expects Apple arm64 ABI (<code>x0..x7, v0..v7</code>, structs up to 16 bytes in registers, homogeneous float structs like <code>Vector3</code> packed into SIMD registers).</p>
+      <p style="margin:0;"><strong>Fix (<code>foreign.c</code>):</strong> When Unity registers an icall, <code>pehost</code> remembers <code>mac_fn_ptr → "Class::Method"</code>. The first time lifted code calls it, <code>foreign.c</code> calls back into the DLL's <em>own</em> <code>il2cpp_class_from_name</code> / <code>il2cpp_method_get_param</code> metadata APIs to inspect the exact C# signature (resolving enum base types and struct fields recursively), caches an <code>ffi_cif</code>, and invokes the Mac function through <code>libffi</code>.</p>
+    </div>
+
+    <div class="card">
+      <div class="box-title">Problem 4 · C# Exceptions (<code>try / catch</code>) on ARM64 <span class="badge b-warn">FH4 + setjmp</span></div>
+      <p>IL2CPP turns C# exceptions into real Windows C++ exceptions handled by MSVC's <code>__CxxFrameHandler4</code> (FH4). We can't use native macOS C++ exceptions because the throw, unwind tables, and catch handlers all live inside the Windows DLL.</p>
+      <p style="margin:0;"><strong>Fix (<code>lift/eh.py</code> + <code>pehost/src/native_eh.c</code>):</strong> At lift time, <code>eh.py</code> parses the DLL's compressed <code>FuncInfo4</code> tables to find every catch continuation address (1,239 in Lantern Run) and emits it as a lifted function. Every lifted function protected by a catch handler registers a lightweight <code>_setjmp</code> resume point on entry (3,099 functions). When <code>RaiseException</code> fires, <code>native_eh.c</code> walks the guest stack using <code>.pdata</code>, actually runs the DLL's <strong>own lifted <code>__CxxFrameHandler4</code></strong> to match the exception type, unwinds destructors, <code>longjmp</code>s back to the matching lifted frame, and jumps straight to the catch continuation—even if Mac <code>UnityPlayer</code> frames sat in the middle of the call stack.</p>
+    </div>
+  </section>
+
+  <!-- SECTION 6 -->
+  <section id="numbers">
+    <h2>6. Measured Results &amp; Limits</h2>
+    <p>Everything above isn't theory—it is implemented and verified end-to-end on Lantern Run's Windows IL2CPP build (Unity 6000.3.24f1) with zero Mac build artifacts involved.</p>
+
+    <div class="kpi-row">
+      <div class="kpi"><div class="v">64 s</div><div class="l">Full convert time (12 s lift + 49 s compile on 15 cores)</div></div>
+      <div class="kpi"><div class="v">28,997</div><div class="l">Functions lifted across 1.57M x86-64 instructions</div></div>
+      <div class="kpi"><div class="v">69 / 69</div><div class="l">Fixture checks passed headless &amp; windowed on Metal</div></div>
+      <div class="kpi"><div class="v">210M</div><div class="l">Lifted function entries executed with 0 fallbacks</div></div>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Lantern Run Headless Benchmark</th>
+          <th>Checks</th>
+          <th>Wall Time</th>
+          <th>User CPU</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Stock Mac IL2CPP build (compiled by Unity Editor)</td>
+          <td>69 / 69</td>
+          <td>22.2 s</td>
+          <td>10.3 s</td>
+        </tr>
+        <tr>
+          <td><strong>Converted Windows IL2CPP build (Route 2A, TSO on)</strong></td>
+          <td><strong>69 / 69</strong></td>
+          <td><strong>23.3 s</strong></td>
+          <td><strong>14.3 s</strong></td>
+        </tr>
+        <tr>
+          <td>Converted Windows IL2CPP build (windowed Metal, 1280×720)</td>
+          <td>69 / 69</td>
+          <td>25.0 s</td>
+          <td>—</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="callout warn">
+      <strong>A real commercial game: Vampire Survivors</strong>
+      Lantern Run is a clean 9.2 MiB DLL. Vampire Survivors (Unity 6000.0.62f1) has a 158 MB <code>GameAssembly.dll</code> with about 367,000 functions and 27.8 million instructions. It converts, starts, connects to Steam on the Mac (<code>pehost</code> bridges Steamworks calls made from IL2CPP code) and renders on Metal. Other games can still use Windows functions or x86-64 instructions that aren't covered yet. Each one hits an explicit diagnostic trap that names what is missing, so it can be added.
+    </div>
+  </section>
+
+  <footer>
+    Source files in this repo: <code>converter/gameport/il2cpp.py</code> · <code>converter/il2cpp/lift/</code> · <code>converter/il2cpp/pehost/</code>
+  </footer>
+</div>
+</body>
+</html>
