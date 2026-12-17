@@ -19,6 +19,13 @@ Around that:
 - **GPU shader check:** every translated shader is compiled on your Mac's graphics chip.
 - **Sandboxed test mode:** the game is test-started once with its own home folder, no internet and no access to your saves. You can keep playing it that way, too.
 
+## How this was built
+
+Built from October to December 2026 in a private repo, then published here as one clean commit.
+
+- **AI use:** Claude co-wrote much of the code (it is co-author on 22 of the 33 private commits).
+- **Main decision (IL2CPP games):** recovering the original C# code was tested first, but only 5.5% of the test game's code came back intact. So Game Porter translates the Windows machine code instead.
+- **References:** the translator follows the design of [MarbleKnightsRecompiled](https://github.com/YuutaTsubasa/MarbleKnightsRecompiled) and the memory-ordering approach of [bo3mac](https://github.com/mawlicious/bo3mac).
 ## Tested games
 
 | Game | Unity | Backend | Notes |
