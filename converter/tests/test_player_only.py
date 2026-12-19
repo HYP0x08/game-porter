@@ -13,8 +13,10 @@ import plistlib
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from gameport import layouts as L
+from gameport import tools
 from gameport.assemble import Template
 from gameport.tools import (ToolError, find_layouts, find_unity, is_player_only, player_support_dir,
                             unity_installs)
@@ -114,9 +116,59 @@ class PlayerOnly(unittest.TestCase):
         dump_file(self.dumps / "InfoJson")
         self.assertIsInstance(find_layouts(find_unity(VERSION, self.config), self.config), L.DumpLayouts)
 
-    def test_a_missing_dump_says_how_to_get_it(self):
+    def test_with_downloading_off_a_missing_dump_says_how_to_get_it(self):
+        config = dict(self.config, typetree_dumps_download=False)
         with self.assertRaisesRegex(ToolError, f"curl .*TypeTreeDumps/main/InfoJson/{VERSION}.json"):
-            find_layouts(find_unity(VERSION, self.config), self.config)
+            find_layouts(find_unity(VERSION, config), config)
+
+    def fake_fetch(self, content=None, error=None):
+        calls = []
+
+        def fetch(url, dst, timeout):
+            calls.append(url)
+            if error:
+                Path(dst).write_text('{"Classes": [')  # a partial file, as a broken download leaves
+                raise OSError(error)
+            if content is None:
+                src = dump_file(self.root / "server")
+                Path(dst).write_bytes(src.read_bytes())
+            else:
+                Path(dst).write_text(content)
+        return fetch, calls
+
+    def test_a_missing_dump_is_downloaded_once(self):
+        fetch, calls = self.fake_fetch()
+        with mock.patch.object(tools, "_fetch", fetch):
+            contents = find_unity(VERSION, self.config)
+            first = find_layouts(contents, self.config, log=lambda m: None)
+            again = find_layouts(contents, self.config, log=lambda m: None)
+        self.assertEqual(calls, [tools.TYPETREE_DUMPS_URL.format(version=VERSION)])
+        saved = Path(os.environ["GAMEPORT_DATA_DIR"]) / "typetree-dumps" / f"{VERSION}.json"
+        self.assertTrue(saved.is_file())
+        self.assertIn(str(saved), first.origin)
+        self.assertEqual(first.origin, again.origin)
+
+    def test_a_failed_download_leaves_nothing_and_says_how_to_do_it_by_hand(self):
+        fetch, _ = self.fake_fetch(error="Could not resolve host")
+        folder = self.root / "data" / "typetree-dumps"
+        with mock.patch.object(tools, "_fetch", fetch):
+            with self.assertRaisesRegex(ToolError, "Could not resolve host.*by hand.*curl"):
+                find_layouts(find_unity(VERSION, self.config), self.config, log=lambda m: None)
+        self.assertEqual(list(folder.iterdir()), [])
+
+    def test_a_download_that_is_not_a_layout_file_is_not_kept(self):
+        folder = self.root / "dl"
+        fetch, _ = self.fake_fetch(content="404: Not Found")
+        with self.assertRaisesRegex(ToolError, "can't be used"):
+            tools.download_typetree_dump(VERSION, folder, log=lambda m: None, fetch=fetch)
+        self.assertEqual(list(folder.iterdir()), [])
+
+    def test_only_unity_versions_are_downloaded(self):
+        fetch, calls = self.fake_fetch()
+        for bad in ("../../x", "2021.1.29f1/../a", "latest", "2021.1.29f1?x=1"):
+            with self.subTest(version=bad), self.assertRaises(ToolError):
+                tools.download_typetree_dump(bad, self.root / "dl", log=lambda m: None, fetch=fetch)
+        self.assertEqual(calls, [])
 
     def test_a_full_install_of_the_same_version_wins(self):
         full = self.root / "Unity.app" / "Contents"

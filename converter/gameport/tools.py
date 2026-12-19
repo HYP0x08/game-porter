@@ -11,6 +11,8 @@ that folder is set (paths.py):
    "typetree_dumps": "/path/to/folder",                           optional: where <version>.json layout files
                                                                   for player-only installs are (default:
                                                                   tools/typetree-dumps or the data folder's)
+   "typetree_dumps_download": false,                              optional: don't download a missing one from
+                                                                  TypeTreeDumps (it is by default, once)
    "video_shaders": {"6000.0.61f1": "/path/to/Mac/unity_builtin_extra"},  optional: overrides the Mac video
                                                                   shader that the user's Unity makes (video_shader.py)
    "steam_mac_dylib": "/path/to/libsteam_api.dylib",              optional: see find_steam_mac_libraries
@@ -23,7 +25,12 @@ import hashlib
 import json
 import os
 import plistlib
+import re
+import shutil
 import struct
+import subprocess
+import tempfile
+import urllib.request
 from pathlib import Path
 
 from .assemble import PLAYER_ONLY_MARKER
@@ -37,6 +44,7 @@ HUB = "/Applications/Unity/Hub/Editor/*/Unity.app/Contents"
 STEAMWORKS_DIR = REPO / "tools" / "steamworks-net"
 FMOD_DIR = REPO / "tools" / "fmod"
 TYPETREE_DUMPS_URL = "https://raw.githubusercontent.com/AssetRipper/TypeTreeDumps/main/InfoJson/{version}.json"
+UNITY_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+[abfpx][0-9]+")  # e.g. 2021.1.29f1; never a path or a URL part
 
 
 # Where they are now: in $GAMEPORT_DATA_DIR when it is set, else the folders above.
@@ -138,9 +146,58 @@ def typetree_dump(version, config):
     return None
 
 
-def find_layouts(unity_contents, config=None):
+def _fetch(url, dst, timeout):
+    """Download `url` to `dst`. macOS's own curl first (it uses the system's certificates, which a python.org
+    Python may lack), else urllib. Raises OSError (or subprocess/urllib errors, which are OSErrors) on failure."""
+    curl = shutil.which("curl")
+    if curl:
+        done = subprocess.run([curl, "-fsSL", "--retry", "2", "--max-time", str(timeout), "-o", str(dst), url],
+                              capture_output=True, text=True)
+        if done.returncode != 0:
+            raise OSError((done.stderr or "").strip() or f"curl exited with {done.returncode}")
+        return
+    with urllib.request.urlopen(url, timeout=timeout) as response, open(dst, "wb") as out:
+        shutil.copyfileobj(response, out)
+
+
+def download_typetree_dump(version, folder, log=print, fetch=None, timeout=300):
+    """Download Unity `version`'s TypeTreeDumps file (a few MB) into `folder`/<version>.json and return its path.
+    The file is checked (DumpLayouts reads it) before it takes its place, so a failed or partial download never
+    stays behind. Raises ToolError with a message for the user."""
+    if not UNITY_VERSION.fullmatch(str(version)):
+        raise ToolError(f"Can't download object layouts: {version!r} doesn't look like a Unity version.")
+    folder = Path(folder)
+    url = TYPETREE_DUMPS_URL.format(version=version)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise ToolError(f"Can't make {folder} for the Unity {version} object layouts ({exc}).")
+    dst = folder / f"{version}.json"
+    log(f"Downloading the Unity {version} object layouts from TypeTreeDumps (once per Unity version)")
+    fd, tmp = tempfile.mkstemp(prefix=f".{version}-", suffix=".part", dir=folder)
+    os.close(fd)
+    try:
+        try:
+            (fetch or _fetch)(url, tmp, timeout)
+        except OSError as exc:
+            raise ToolError(f"Couldn't download the Unity {version} object layouts from {url} ({exc}). "
+                            f"Check the internet connection and press Re-check.")
+        try:
+            DumpLayouts(tmp)
+        except LayoutError as exc:
+            raise ToolError(f"The downloaded Unity {version} object layouts can't be used ({exc}). TypeTreeDumps "
+                            f"may not have this version yet.")
+        os.replace(tmp, dst)
+        return dst
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def find_layouts(unity_contents, config=None, log=print):
     """The player layouts of the objects the converter reads: from the game's own Unity install, or, when that
-    install has no Editor (a player-only install), from a TypeTreeDumps file. `.origin` says which."""
+    install has no Editor (a player-only install), from a TypeTreeDumps file, downloaded the first time it is
+    needed unless local.json has "typetree_dumps_download": false. `.origin` says which."""
     config = load_config() if config is None else config
     contents = Path(unity_contents)
     try:
@@ -162,9 +219,17 @@ def find_layouts(unity_contents, config=None):
     dump = typetree_dump(version, config)
     if dump is None:
         target = data_path("typetree-dumps", REPO / "tools" / "typetree-dumps")
-        raise ToolError(f"Unity {version} here has no Editor to read object layouts from, and no TypeTreeDumps "
-                        f"file for it was found. Download it once: mkdir -p '{target}' && curl -fL -o "
-                        f"'{target}/{version}.json' {TYPETREE_DUMPS_URL.format(version=version)}")
+        if config.get("typetree_dumps_download", True):
+            try:
+                dump = download_typetree_dump(version, target, log=log)
+            except ToolError as exc:
+                raise ToolError(f"{exc} Or download it by hand once: mkdir -p '{target}' && curl -fL -o "
+                                f"'{target}/{version}.json' {TYPETREE_DUMPS_URL.format(version=version)}")
+        else:
+            raise ToolError(f"Unity {version} here has no Editor to read object layouts from, and no TypeTreeDumps "
+                            f"file for it was found (downloading is off: typetree_dumps_download in local.json). "
+                            f"Download it once: mkdir -p '{target}' && curl -fL -o "
+                            f"'{target}/{version}.json' {TYPETREE_DUMPS_URL.format(version=version)}")
     try:
         layouts = DumpLayouts(dump)
     except LayoutError as exc:

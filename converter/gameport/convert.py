@@ -202,7 +202,7 @@ def convert(input_path, output_dir, config=None, log=print, progress=None, shade
             raise ToolError(f"Unity {profile['unity']} is installed but its Mac Build Support ({module}) is missing "
                             f"({exc}). Add 'Mac Build Support ({module})' to Unity {profile['unity']} in Unity Hub.")
         toolchain = il2cpp.find_toolchain(unity, profile["unity"]) if is_il2cpp else None
-        layouts = find_layouts(unity, config)
+        layouts = find_layouts(unity, config, log=log)
         hlslcc = find_hlslcc()
         checked = verify_layouts(layouts, profile["data_dir"], profile["shader_files"])
         gpu = validate.probe_gpu() if shader_check or boot_test else validate.not_probed()

@@ -54,10 +54,12 @@ A Mono game can use *Mac Build Support (Mono)* alone instead of the whole Unity 
 
 1. Download `UnitySetup-Mac-Mono-Support-for-Editor-<version>.pkg` for the game's exact version (from that version's
    release page) and expand it without installing it: `pkgutil --expand-full <that .pkg> ~/Unity/mac-mono-<version>`.
-2. Download the version's object layouts from [TypeTreeDumps](https://github.com/AssetRipper/TypeTreeDumps) once:
-   `curl -fL -o tools/typetree-dumps/<version>.json https://raw.githubusercontent.com/AssetRipper/TypeTreeDumps/main/InfoJson/<version>.json`
-   (for the standalone app, into `~/Library/Application Support/Game Porter/typetree-dumps/` instead).
-3. Add it to `local.json`: `{"unity_players": {"<version>": "~/Unity/mac-mono-<version>"}}`.
+2. Add it to `local.json`: `{"unity_players": {"<version>": "~/Unity/mac-mono-<version>"}}`.
+
+The first check of a game with that version downloads its object layouts (a few MB) from
+[TypeTreeDumps](https://github.com/AssetRipper/TypeTreeDumps) into `tools/typetree-dumps/` (the standalone app:
+`~/Library/Application Support/Game Porter/typetree-dumps/`), checks the file and keeps it for next time.
+`"typetree_dumps_download": false` in `local.json` turns that off; the message then says how to download it by hand.
 
 What is missing without the Editor: the Mac .NET class libraries (the game keeps its own Windows ones, which most
 games don't notice; the report warns), and making the Mac video shader for games with built-in videos.
