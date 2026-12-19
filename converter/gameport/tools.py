@@ -4,6 +4,13 @@ Unity install), HLSLcc, and an optional override for the Mac video shader. Nothi
 Settings come from converter/local.json (not tracked; see local.example.json), or $GAMEPORT_DATA_DIR/local.json when
 that folder is set (paths.py):
   {"unity_roots": ["/path/to/Unity.app/Contents", ...],          extra Unity installs besides Unity Hub's
+   "unity_players": {"2021.1.29f1": "/path/to/mac-mono"},         optional: Mono games without the Editor. The
+                                                                  path is the expanded Mac Build Support .pkg
+                                                                  (pkgutil --expand-full) or its Payload folder;
+                                                                  {"player": path, "build": changeset} also works
+   "typetree_dumps": "/path/to/folder",                           optional: where <version>.json layout files
+                                                                  for player-only installs are (default:
+                                                                  tools/typetree-dumps or the data folder's)
    "video_shaders": {"6000.0.61f1": "/path/to/Mac/unity_builtin_extra"},  optional: overrides the Mac video
                                                                   shader that the user's Unity makes (video_shader.py)
    "steam_mac_dylib": "/path/to/libsteam_api.dylib",              optional: see find_steam_mac_libraries
@@ -19,8 +26,9 @@ import plistlib
 import struct
 from pathlib import Path
 
+from .assemble import PLAYER_ONLY_MARKER
 from .fmod import CORE_BUNDLES, bundle_binary, bundles_in, extract_bundles_from_unitypackage
-from .layouts import LayoutError, Layouts
+from .layouts import DumpLayouts, LayoutError, Layouts
 from .paths import REPO, data_dir, data_path, tool_path
 from .steam import extract_bundle_from_unitypackage
 
@@ -28,6 +36,7 @@ LOCAL_CONFIG = REPO / "converter" / "local.json"
 HUB = "/Applications/Unity/Hub/Editor/*/Unity.app/Contents"
 STEAMWORKS_DIR = REPO / "tools" / "steamworks-net"
 FMOD_DIR = REPO / "tools" / "fmod"
+TYPETREE_DUMPS_URL = "https://raw.githubusercontent.com/AssetRipper/TypeTreeDumps/main/InfoJson/{version}.json"
 
 
 # Where they are now: in $GAMEPORT_DATA_DIR when it is set, else the folders above.
@@ -49,15 +58,61 @@ def load_config(path=None):
     return json.loads(p.read_text()) if p.is_file() else {}
 
 
+def player_support_dir(path):
+    """The MacStandaloneSupport folder at `path`: the folder itself, or the expanded Mac Build Support .pkg
+    (`pkgutil --expand-full UnitySetup-Mac-Mono-Support-for-Editor-<version>.pkg <dir>`), whose payload is it."""
+    p = Path(path).expanduser()
+    for candidate in (p, p / "TargetSupport.pkg.tmp" / "Payload", *sorted(p.glob("*.pkg.tmp/Payload"))):
+        if (candidate / "Variations").is_dir():
+            return candidate.absolute()
+    return None
+
+
+def player_only_install(version, entry):
+    """A minimal Unity.app/Contents for a player-only install (`unity_players` in local.json): Info.plist plus
+    PlaybackEngines/MacStandaloneSupport linked to the user's Mac Build Support folder. No Editor: the object
+    layouts then come from a TypeTreeDumps file (find_layouts). Rebuilt on every call, so local.json edits count."""
+    entry = entry if isinstance(entry, dict) else {"player": entry}
+    support = player_support_dir(entry.get("player", ""))
+    if support is None:
+        return None
+    contents = data_path("player-only", REPO / "tools" / "player-only") / version / "Contents"
+    engines = contents / "PlaybackEngines"
+    engines.mkdir(parents=True, exist_ok=True)
+    link = engines / "MacStandaloneSupport"
+    if link.is_symlink() or link.exists():
+        if link.is_symlink() and Path(os.readlink(link)) == support:
+            pass
+        elif link.is_symlink():
+            link.unlink()
+        else:
+            raise ToolError(f"{link} is in the way of the player-only install; move it away.")
+    if not link.is_symlink():
+        link.symlink_to(support, target_is_directory=True)
+    info = {"CFBundleVersion": version, "UnityBuildNumber": str(entry.get("build") or "player-only")}
+    (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+    (contents / PLAYER_ONLY_MARKER).write_text(json.dumps({"player": str(support)}))
+    return contents
+
+
+def is_player_only(unity_contents):
+    return (Path(unity_contents) / PLAYER_ONLY_MARKER).is_file()
+
+
 def unity_installs(config):
     found = {}
+    for version, entry in sorted(config.get("unity_players", {}).items()):
+        contents = player_only_install(version, entry)
+        if contents is not None:
+            found.setdefault(version, contents)
     for contents in sorted(glob.glob(HUB)) + list(config.get("unity_roots", [])):
         contents = Path(contents)
         try:
             version = plistlib.loads((contents / "Info.plist").read_bytes())["CFBundleVersion"]
         except (OSError, KeyError, plistlib.InvalidFileException):
             continue
-        found.setdefault(version, contents)
+        if version not in found or is_player_only(found[version]):
+            found[version] = contents  # a full install beats a player-only one; else the first found wins
     return found
 
 
@@ -71,16 +126,51 @@ def find_unity(version, config, module="Mono"):
                     f"Install exactly {version} from Unity Hub, including 'Mac Build Support ({module})'.")
 
 
-def find_layouts(unity_contents):
-    """The player layouts of the objects the converter reads, from the game's own Unity install."""
+def typetree_dump(version, config):
+    """The TypeTreeDumps file for `version`: `typetree_dumps` in local.json (a folder of <version>.json files, or a
+    TypeTreeDumps checkout with InfoJson/), else data_path("typetree-dumps")."""
+    folders = [Path(p).expanduser() for p in ([config["typetree_dumps"]] if config.get("typetree_dumps") else [])]
+    folders.append(data_path("typetree-dumps", REPO / "tools" / "typetree-dumps"))
+    for folder in folders:
+        for candidate in (folder / f"{version}.json", folder / "InfoJson" / f"{version}.json"):
+            if candidate.is_file():
+                return candidate
+    return None
+
+
+def find_layouts(unity_contents, config=None):
+    """The player layouts of the objects the converter reads: from the game's own Unity install, or, when that
+    install has no Editor (a player-only install), from a TypeTreeDumps file. `.origin` says which."""
+    config = load_config() if config is None else config
+    contents = Path(unity_contents)
     try:
-        return Layouts(unity_contents)
+        layouts = Layouts(contents)
+        layouts.origin = f"from {contents}"
+        return layouts
     except (LayoutError, OSError) as exc:
-        raise ToolError(f"The Unity install at {unity_contents} is missing a file the converter reads object "
-                        f"layouts from ({exc}). Reinstall this Unity version from Unity Hub.")
+        if not is_player_only(contents) and (contents / "MacOS" / "Unity").is_file():
+            raise ToolError(f"The Unity install at {contents} is missing a file the converter reads object "
+                            f"layouts from ({exc}). Reinstall this Unity version from Unity Hub.")
     except (ValueError, struct.error) as exc:
-        raise ToolError(f"The Unity install at {unity_contents} stores its files in a format this converter "
-                        f"can't read yet ({exc}).")
+        if not is_player_only(contents):
+            raise ToolError(f"The Unity install at {contents} stores its files in a format this converter "
+                            f"can't read yet ({exc}).")
+    try:
+        version = plistlib.loads((contents / "Info.plist").read_bytes())["CFBundleVersion"]
+    except (OSError, KeyError, plistlib.InvalidFileException):
+        version = "?"
+    dump = typetree_dump(version, config)
+    if dump is None:
+        target = data_path("typetree-dumps", REPO / "tools" / "typetree-dumps")
+        raise ToolError(f"Unity {version} here has no Editor to read object layouts from, and no TypeTreeDumps "
+                        f"file for it was found. Download it once: mkdir -p '{target}' && curl -fL -o "
+                        f"'{target}/{version}.json' {TYPETREE_DUMPS_URL.format(version=version)}")
+    try:
+        layouts = DumpLayouts(dump)
+    except LayoutError as exc:
+        raise ToolError(f"The TypeTreeDumps file {dump} can't be used ({exc}). Download it again.")
+    layouts.origin = f"from {dump} (TypeTreeDumps; player-only install)"
+    return layouts
 
 
 def find_launcher():

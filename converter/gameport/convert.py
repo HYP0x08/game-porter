@@ -46,7 +46,8 @@ from .report import CONVERT_ANYWAY, _join, short, write_reports
 from .shader_model import Shader
 from .shaders import convert_file
 from .tools import (ToolError, find_fmod_mac_libraries, find_hlslcc, find_launcher, find_layouts,
-                    find_steam_mac_libraries, find_unity, find_video_shader_override, load_config, local_config)
+                    find_steam_mac_libraries, find_unity, find_video_shader_override, is_player_only, load_config,
+                    local_config)
 from .typetree import SerializedFile, rewrite_file, write_object
 
 class ConversionError(Exception):
@@ -114,6 +115,10 @@ def find_video_shader(version, unity, config, tree, unity_run, stage, log):
         return found, f"made earlier by Unity {version}", ""
     if not unity_run:
         return None, "Unity wasn't run to make it (--no-unity).", ""
+    if is_player_only(unity):
+        return None, (f"Making it needs the Unity {version} Editor, and this install is Mac Build Support only. "
+                      f"Videos may not play; a video_shaders entry in local.json, or the full Unity install, "
+                      f"fixes that."), ""
     what = f"Making the Mac video effect with Unity {version} (once per Unity version, usually a few minutes)"
     stage("video", what, 0.64)
     try:
@@ -197,12 +202,17 @@ def convert(input_path, output_dir, config=None, log=print, progress=None, shade
             raise ToolError(f"Unity {profile['unity']} is installed but its Mac Build Support ({module}) is missing "
                             f"({exc}). Add 'Mac Build Support ({module})' to Unity {profile['unity']} in Unity Hub.")
         toolchain = il2cpp.find_toolchain(unity, profile["unity"]) if is_il2cpp else None
-        layouts = find_layouts(unity)
+        layouts = find_layouts(unity, config)
         hlslcc = find_hlslcc()
         checked = verify_layouts(layouts, profile["data_dir"], profile["shader_files"])
         gpu = validate.probe_gpu() if shader_check or boot_test else validate.not_probed()
-        step("tools", unity_install=str(unity), layouts=f"from {unity}",
+        step("tools", unity_install=str(unity), layouts=layouts.origin,
              layouts_checked_objects=checked, gpu=gpu["device"] or gpu["state"])
+        if template.player_only and not is_il2cpp and template.bcl is None:
+            report["warnings"].append(
+                "Player-only Unity install (no Editor): the game keeps its own Windows .NET class libraries "
+                "(mscorlib.dll, System.dll, ...). Most games run fine; if file, network or process features "
+                "misbehave, convert again with the full Unity install.")
 
         work = output_dir / f".{name}-work"
         if work.exists():

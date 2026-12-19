@@ -112,8 +112,8 @@ def check_tools(profile, config):
     try:
         unity = find_unity(version, config, "IL2CPP" if is_il2cpp else "Mono")
         template = Template(unity, profile["backend"])
-        find_layouts(unity)
-        detail = str(unity)
+        layouts = find_layouts(unity, config)
+        detail = str(unity) if not template.player_only else f"{unity} (player-only; layouts {layouts.origin})"
     except TemplateError as exc:
         summary, detail = f"Unity {version} is installed, but its {support} is missing.", str(exc)
         how = f"In Unity Hub, go to Installs, open the menu next to {version}, choose Add modules and tick '{support}'."

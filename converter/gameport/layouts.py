@@ -18,6 +18,7 @@ game's own objects byte for byte, and reading an object fails unless the layout 
 Usage: python3 -m gameport.layouts <Unity.app/Contents> <serialized file> <path id>   (prints the top-level fields)
 """
 import copy
+import json
 import mmap
 import sys
 from pathlib import Path
@@ -169,6 +170,34 @@ class Layouts:
                       BUILD_SETTINGS: player_tree(editor_tree(templates[0], BUILD_SETTINGS, common), BUILD_SETTINGS,
                                                   auth_token=auth_token),
                       VIDEO_CLIP: VIDEO_CLIP_TREE}
+
+    def release_tree(self, class_id):
+        return self.trees[class_id]
+
+
+class DumpLayouts:
+    """Player layouts from a TypeTreeDumps file (github.com/AssetRipper/TypeTreeDumps, InfoJson/<version>.json),
+    for a player-only install: Mac Build Support alone, no Editor to read the layouts from. These files carry the
+    player ("Release") layout directly. They were checked equal to the Editor-derived layouts for 2020.3.25f1,
+    6000.0.61f1 and 6000.3 (tests.test_layouts), and convert.verify_layouts still round-trips the game's own
+    objects with them before anything is converted."""
+
+    def __init__(self, dump_path):
+        path = Path(dump_path)
+        try:
+            classes = {c["TypeID"]: c.get("ReleaseRootNode") for c in json.loads(path.read_text())["Classes"]}
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise LayoutError(f"{path} is not a readable TypeTreeDumps file ({exc})")
+        self.sources, self.trees = {}, {}
+        for cid in (SHADER, BUILD_SETTINGS):
+            if not classes.get(cid):
+                raise LayoutError(f"{path} has no player layout for object type {cid}")
+            self.trees[cid] = copy.deepcopy(classes[cid])
+            self.sources[cid] = path
+        self.trees[VIDEO_CLIP] = copy.deepcopy(classes[VIDEO_CLIP]) if classes.get(VIDEO_CLIP) else VIDEO_CLIP_TREE
+        self.sources[VIDEO_CLIP] = path if classes.get(VIDEO_CLIP) else None
+        for tree in self.trees.values():
+            _set_levels(tree, 0)
 
     def release_tree(self, class_id):
         return self.trees[class_id]

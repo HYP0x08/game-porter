@@ -17,6 +17,7 @@ from pathlib import Path
 
 LAUNCHER_NAME = "gameport-launcher"
 PLAYER_KEY = "GamePorterPlayerExecutable"  # Info.plist: the Unity player the launcher starts
+PLAYER_ONLY_MARKER = "gameport-player-only.json"  # in a player-only install's Contents (tools.player_only_install)
 
 
 class TemplateError(Exception):
@@ -30,6 +31,7 @@ class Template:
     def __init__(self, unity_contents, backend="mono"):
         self.unity = Path(unity_contents)
         self.backend = backend
+        self.player_only = (self.unity / PLAYER_ONLY_MARKER).is_file()  # Mac Build Support without the Editor
         self.mac_support = self.unity / "PlaybackEngines/MacStandaloneSupport"
         variations = self.mac_support / "Variations"
         if backend == "il2cpp":
@@ -43,10 +45,16 @@ class Template:
                                       variations / "macos_arm64_player_nondevelopment_mono/UnityPlayer.app",
                                       variations / "macos_arm64_nondevelopment_mono/UnityPlayer.app")
             self.engine_managed = variations / "mono/Managed"
-            self.bcl = self._first("Mono class libraries",
-                                   self.unity / "Resources/Scripting/MonoBleedingEdge/lib/mono/unityjit-macos",
-                                   self.unity / "MonoBleedingEdge/lib/mono/unityjit-macos",
-                                   self.unity / "MonoBleedingEdge/lib/mono/unityjit")
+            bcl_dirs = (self.unity / "Resources/Scripting/MonoBleedingEdge/lib/mono/unityjit-macos",
+                        self.unity / "MonoBleedingEdge/lib/mono/unityjit-macos",
+                        self.unity / "MonoBleedingEdge/lib/mono/unityjit")
+            if self.player_only and not any(d.is_dir() for d in bcl_dirs):
+                # The Mac class libraries ship with the Editor, not with Mac Build Support. Without them the game
+                # keeps its own (Windows) mscorlib.dll, System.dll, ...: the same IL, built for Windows; most games
+                # don't notice, but OS-specific corners (paths, sockets, processes) may misbehave.
+                self.bcl = None
+            else:
+                self.bcl = self._first("Mono class libraries", *bcl_dirs)
         self.entry = self.mac_support / "Source/Player/MacPlayer/MacPlayerEntryPoint"
         info = plistlib.loads((self.unity / "Info.plist").read_bytes())
         self.version, self.build = info["CFBundleVersion"], info["UnityBuildNumber"]

@@ -48,6 +48,22 @@ Other games may work, or may be missing something. The report says what. IL2CPP 
 - The **exact** Unity version of the game, from [Unity Hub](https://unity.com/download), with *Mac Build Support (Mono)* or *(IL2CPP)*. The checklist tells you which. Games with built-in videos also need an activated Unity license (Personal is enough).
 - For Steam games, a [Steamworks.NET](https://github.com/rlabrecque/Steamworks.NET/releases) `.unitypackage`. For FMOD games, an [FMOD for Unity](https://www.fmod.com/download) `.unitypackage`. The checklist names the version and adds the file for you.
 
+### Without the Unity Editor (Mono games)
+
+A Mono game can use *Mac Build Support (Mono)* alone instead of the whole Unity install:
+
+1. Download `UnitySetup-Mac-Mono-Support-for-Editor-<version>.pkg` for the game's exact version (from that version's
+   release page) and expand it without installing it: `pkgutil --expand-full <that .pkg> ~/Unity/mac-mono-<version>`.
+2. Download the version's object layouts from [TypeTreeDumps](https://github.com/AssetRipper/TypeTreeDumps) once:
+   `curl -fL -o tools/typetree-dumps/<version>.json https://raw.githubusercontent.com/AssetRipper/TypeTreeDumps/main/InfoJson/<version>.json`
+   (for the standalone app, into `~/Library/Application Support/Game Porter/typetree-dumps/` instead).
+3. Add it to `local.json`: `{"unity_players": {"<version>": "~/Unity/mac-mono-<version>"}}`.
+
+What is missing without the Editor: the Mac .NET class libraries (the game keeps its own Windows ones, which most
+games don't notice; the report warns), and making the Mac video shader for games with built-in videos.
+IL2CPP games still need the full install. Every conversion still round-trips the game's own objects with the
+layouts before converting anything, so a wrong layout file stops the conversion instead of breaking the game.
+
 ## Quick start
 
 Build from source:

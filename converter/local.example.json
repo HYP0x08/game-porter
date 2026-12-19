@@ -1,5 +1,8 @@
 {
   "unity_roots": [
     "/path/to/Unity.app/Contents"
-  ]
+  ],
+  "unity_players": {
+    "2021.1.29f1": "/path/to/mac-mono"
+  }
 }
