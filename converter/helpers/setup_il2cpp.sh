@@ -17,12 +17,29 @@ $py -c 'import sys; sys.exit(sys.version_info < (3, 11))' \
 if ! xcode-select -p > /dev/null 2>&1; then
   print "note: Apple's Command Line Tools are missing; IL2CPP conversions need them: xcode-select --install"
 fi
-$py -m venv --clear $venv
-if (( $# )); then
-  want=$(sed -n 's/.*--hash=sha256:\([0-9a-f]*\).*/\1/p' $req)
-  [[ $(shasum -a 256 $1 | cut -d' ' -f1) == $want ]] || { print "$1 is not the pinned iced-x86 wheel"; exit 2; }
-  $venv/bin/python -m pip install --quiet --disable-pip-version-check --no-cache-dir --no-index --no-deps $1
-else
-  $venv/bin/python -m pip install --quiet --disable-pip-version-check --no-cache-dir --only-binary :all: --no-deps --require-hashes -r $req
+# pip first, as before. When pip can't run (macOS 27: its vendored truststore crashes on platform.mac_ver(),
+# which also stops venv from adding pip), the pinned wheel is checked and unpacked without it (lift/install_wheel.py).
+if ! $py -m venv --clear $venv; then
+  print "note: $py couldn't add pip to the environment; iced-x86 is installed without pip"
+  $py -m venv --clear --without-pip $venv
 fi
-$venv/bin/python -c 'import iced_x86' && print "set up $venv"
+installed=0
+if $venv/bin/python -m pip --version > /dev/null 2>&1; then
+  if (( $# )); then
+    want=$(sed -n 's/.*--hash=sha256:\([0-9a-f]*\).*/\1/p' $req)
+    [[ $(shasum -a 256 $1 | cut -d' ' -f1) == $want ]] || { print "$1 is not the pinned iced-x86 wheel"; exit 2; }
+    $venv/bin/python -m pip install --quiet --disable-pip-version-check --no-cache-dir --no-index --no-deps $1 \
+      && installed=1
+  else
+    $venv/bin/python -m pip install --quiet --disable-pip-version-check --no-cache-dir --only-binary :all: --no-deps \
+      --require-hashes -r $req && installed=1
+  fi
+  (( installed )) || print "note: pip couldn't install iced-x86; installing it without pip"
+fi
+if (( ! installed )); then
+  site=$($venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')
+  $venv/bin/python -I $root/converter/il2cpp/lift/install_wheel.py $req $site "$@"
+fi
+$venv/bin/python -c 'import iced_x86' 2> /dev/null \
+  || { print "iced-x86 is not importable in $venv: the IL2CPP translator is not set up"; exit 1; }
+print "set up $venv"

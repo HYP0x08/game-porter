@@ -156,6 +156,50 @@ class Players(Downloads):
         self.assertEqual(tools.plan_unity(VERSION, {"unity_download": False}, "mono")[0], "missing")
 
 
+class DownloadedPackage(Downloads):
+    """A Mac Build Support .pkg the user downloaded, chosen with Use Downloaded Package (--install-package)."""
+
+    def pkg(self, backend, data=None):
+        path = Path(self.tmp.name) / "Downloads" / Path(PKG[backend]).name
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(PKG_BYTES[backend] if data is None else data)
+        return path
+
+    def install(self, path):
+        with mock.patch.object(tools, "downloader", lambda timeout=0: self.server.fetch), \
+                mock.patch.object(U, "_expand", fake_expand):
+            return preflight.install_package("unity_player", path)
+
+    def test_the_file_name_says_version_and_backend(self):
+        self.assertEqual(U.package_info(Path(PKG["il2cpp"]).name), (VERSION, "il2cpp"))
+        self.assertEqual(U.package_info("UnitySetup-Mac-Mono-Support-for-Editor-2021.1.29f1.pkg"), ("2021.1.29f1", "mono"))
+        with self.assertRaisesRegex(ValueError, "isn't a Mac Build Support package"):
+            U.package_info("Unity-6000.3.11f1.pkg")  # the Editor
+
+    def test_a_downloaded_package_becomes_the_player(self):
+        source = self.pkg("il2cpp")
+        answer = self.install(source)
+        self.assertEqual((answer["ok"], answer["kind"], answer["version"], answer["checked_with_unity"]),
+                         (True, "unity_player", VERSION, True))
+        self.assertTrue(U.has_backend(VERSION, "il2cpp"))
+        self.assertTrue(source.is_file())  # only read
+        self.assertNotIn(PKG["il2cpp"], self.server.calls)  # nothing downloaded again
+        self.assertEqual(tools.ensure_unity(VERSION, {}, "il2cpp", fetch=self.server.fetch)[1], "installed")
+
+    def test_a_package_that_isnt_unitys_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            self.install(self.pkg("il2cpp", b"x" * len(PKG_BYTES["il2cpp"])))
+        with self.assertRaisesRegex(ValueError, "isn't the whole"):
+            self.install(self.pkg("mono", PKG_BYTES["mono"][:5]))
+        self.assertFalse(U.support_dir(VERSION).exists())
+
+    def test_offline_the_package_is_still_checked_for_a_player(self):
+        self.server.files.clear()
+        answer = self.install(self.pkg("mono"))
+        self.assertFalse(answer["checked_with_unity"])
+        self.assertTrue(U.has_backend(VERSION, "mono"))
+
+
 class Preflight(Downloads):
     def test_a_downloadable_player_doesnt_block(self):
         profile = {"unity": VERSION, "backend": "il2cpp"}
@@ -168,6 +212,8 @@ class Preflight(Downloads):
         self.assertIn("will be downloaded", unity["summary"])
         self.assertIn("No Unity Editor needed", unity["summary"])
         self.assertIsNone(template)
+        action = unity["action"]  # a file the user already has, or the browser, instead of the conversion's download
+        self.assertEqual((action["kind"], action["url"], action["accept_extensions"]), ("unity_player", PKG["il2cpp"], ["pkg"]))
 
 
 class ApiList(Downloads):

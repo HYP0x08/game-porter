@@ -43,7 +43,7 @@ Other games may work, or may be missing something. The report says what. IL2CPP 
 ## Requirements
 
 - An Apple Silicon Mac with macOS 13 or newer.
-- Python 3.10 or newer, or 3.11 or newer for IL2CPP games: `brew install python`, or from [python.org](https://www.python.org/downloads/).
+- Python 3.10 or newer, or 3.11 or newer for IL2CPP games: `brew install python`, or from [python.org](https://www.python.org/downloads/). If pip can't run (on macOS 27 its bundled truststore crashes), `setup_il2cpp.sh` installs the pinned iced-x86 wheel without it.
 - Apple's Command Line Tools: `xcode-select --install`.
 - Nothing from Unity to install by hand: the Mac player of the game's exact Unity version is downloaded from Unity when needed (see below). A Unity install from [Unity Hub](https://unity.com/download) with *Mac Build Support (Mono)* or *(IL2CPP)* is still used when it is there, and games with built-in videos need one (with an activated license, Personal is enough) for their Mac video shader.
 - For Steam games, a [Steamworks.NET](https://github.com/rlabrecque/Steamworks.NET/releases) `.unitypackage`. For FMOD games, an [FMOD for Unity](https://www.fmod.com/download) `.unitypackage`. The checklist names the version and adds the file for you.
@@ -62,7 +62,10 @@ Unity version, and keeps it in `tools/` (the standalone app: `~/Library/Applicat
   earlier release of the same major.minor is used, and only if it declares every `il2cpp_*` function the game's
   `GameAssembly.dll` exports.
 
-The checklist says what will be downloaded and how big it is. Nothing from Unity or these projects is shipped with
+The checklist says what will be downloaded and how big it is. Already have the package (e.g. downloaded in a web
+browser with **Download…**)? **Use Downloaded Package…** takes the
+`UnitySetup-Mac-<Mono|IL2CPP>-Support-for-Editor-<version>.pkg` file instead: it is checked against Unity's size and
+MD5 (when Unity can be reached) and expanded the same way; the file itself is left as it is. Nothing from Unity or these projects is shipped with
 Game Porter. `"unity_download": false` in `local.json` turns the player and API downloads off (the checklist then
 asks for Unity Hub, as before), `"typetree_dumps_download": false` the layout download. `"unity_players":
 {"<version>": "<folder>"}` uses a Mac Build Support package you expanded yourself.

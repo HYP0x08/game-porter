@@ -236,7 +236,7 @@ struct RequirementRow: View {
                 if let detail = requirement.detail {
                     Text(detail).font(.caption).foregroundStyle(.secondary)
                 }
-                if requirement.status == .missing, let action = requirement.action {
+                if let action = requirement.action, requirement.status == .missing || action.alwaysShown {
                     Text(action.instructions).font(.caption).padding(.top, 2)
                     buttons(for: action)
                 }

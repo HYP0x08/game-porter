@@ -78,7 +78,7 @@ struct PreflightRequirement: Decodable, Sendable, Equatable, Identifiable {
 }
 
 struct PreflightAction: Decodable, Sendable, Equatable {
-    var kind: String  // "steam", "fmod", "unity" or "tool"
+    var kind: String  // "steam", "fmod", "unity", "unity_player" or "tool"
     var label: String
     var instructions: String
     var url: String?
@@ -86,7 +86,10 @@ struct PreflightAction: Decodable, Sendable, Equatable {
     var acceptExtensions: [String]
 
     /// The converter can add this package itself from a downloaded file (--install-package).
-    var canImport: Bool { kind == "steam" || kind == "fmod" }
+    var canImport: Bool { kind == "steam" || kind == "fmod" || kind == "unity_player" }
+
+    /// Offered whatever the requirement's status: a Mac player that will be downloaded can come from a file instead.
+    var alwaysShown: Bool { kind == "unity_player" }
 }
 
 /// The answer of `--install-package` when the package was added.

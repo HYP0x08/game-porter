@@ -19,6 +19,7 @@ Nothing from Unity is shipped with the converter: it is downloaded on the user's
 import base64
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -129,6 +130,46 @@ def _payload(expanded):
     raise PlayerError("The downloaded Mac Build Support package has no player in it.")
 
 
+PACKAGE_NAME = re.compile(r"UnitySetup-Mac-(Mono|IL2CPP)-Support-for-Editor-(\d+\.\d+\.\d+[abfpx]\d+)\.pkg")
+
+
+def package_info(path):
+    """(version, backend) of a Mac Build Support package, from Unity's file name for it; ValueError otherwise."""
+    m = PACKAGE_NAME.fullmatch(Path(path).name)
+    if not m:
+        raise ValueError(f"{Path(path).name} isn't a Mac Build Support package: choose the "
+                         "UnitySetup-Mac-Mono-Support-for-Editor-<version>.pkg or "
+                         "UnitySetup-Mac-IL2CPP-Support-for-Editor-<version>.pkg file Unity's download page gives.")
+    return m.group(2), m.group(1).lower()
+
+
+def add_package(pkg, version, backend, record=None, expand=None):
+    """Put the Mac player from a Mac Build Support .pkg (downloaded here or by the user) into the cache and return
+    the MacStandaloneSupport folder. With Unity's release `record`, the file must have the size and MD5 Unity gives
+    for it. The .pkg itself is only read."""
+    pkg = Path(pkg)
+    m = module(record, backend) if record else None
+    if m and m.get("size") and pkg.stat().st_size != m["size"]:
+        raise PlayerError(f"{pkg.name} isn't the whole of Unity {version}'s package ({pkg.stat().st_size:,} of "
+                          f"{m['size']:,} bytes). Download it again.")
+    if m and m.get("md5") and _md5_b64(pkg) != m["md5"]:
+        raise PlayerError(f"{pkg.name} doesn't match Unity's checksum for Unity {version}. Download it again.")
+    folder = root() / version
+    folder.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".expand-", dir=folder) as tmp:
+        expanded = Path(tmp) / "expanded"
+        (expand or _expand)(pkg, expanded)
+        payload = _payload(expanded)
+        target = support_dir(version)
+        if not target.exists():
+            payload.rename(target)
+        else:  # the other backend's module is here already: add this one's files (the shared ones are the same)
+            shutil.copytree(payload, target, dirs_exist_ok=True, symlinks=True)
+    if not has_backend(version, backend):
+        raise PlayerError(f"{pkg.name} has no arm64 {backend} player for Unity {version}.")
+    return target
+
+
 def ensure(version, backend, fetch, log=print, expand=None):
     """The MacStandaloneSupport folder with `backend`'s arm64 player for Unity `version`, downloaded if needed."""
     if has_backend(version, backend):
@@ -144,22 +185,11 @@ def ensure(version, backend, fetch, log=print, expand=None):
         try:
             fetch(m["url"], pkg)
         except OSError as exc:
-            raise PlayerError(f"Couldn't download Unity {version}'s Mac player ({exc}). Check the internet "
-                              "connection and try again.")
+            raise PlayerError(f"Couldn't download Unity {version}'s Mac player ({exc}). If it downloads in a web "
+                              f"browser ({m['url']}), choose that file with Use Downloaded Package.")
         if m.get("size") and pkg.stat().st_size != m["size"]:
             raise PlayerError(f"The download of Unity {version}'s Mac player is incomplete "
                               f"({pkg.stat().st_size:,} of {m['size']:,} bytes). Try again.")
         if m.get("md5") and _md5_b64(pkg) != m["md5"]:
             raise PlayerError(f"The download of Unity {version}'s Mac player doesn't match Unity's checksum. Try again.")
-        expanded = Path(tmp) / "expanded"
-        (expand or _expand)(pkg, expanded)
-        pkg.unlink()
-        payload = _payload(expanded)
-        target = support_dir(version)
-        if not target.exists():
-            payload.rename(target)
-        else:  # the other backend's module is here already: add this one's files (the shared ones are the same)
-            shutil.copytree(payload, target, dirs_exist_ok=True, symlinks=True)
-    if not has_backend(version, backend):
-        raise PlayerError(f"Unity {version}'s Mac Build Support has no arm64 {backend} player.")
-    return target
+        return add_package(pkg, version, backend, expand=expand)

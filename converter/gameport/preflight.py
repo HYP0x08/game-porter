@@ -1,7 +1,7 @@
 """Check what a Windows Unity game needs before converting it, and add the packages the user downloads for it.
 
     python3 -m gameport.preflight <Windows game folder> [--config FILE] [--json]
-    python3 -m gameport.preflight --install-package steam|fmod <file or folder> [--json]
+    python3 -m gameport.preflight --install-package steam|fmod|unity_player <file or folder> [--json]
 
 The check takes a second or two, reads the game and never writes to it. It runs the same Steam and FMOD checks as a
 conversion (steam.py, fmod.py), in a temporary folder, so "ready" here means the conversion will use that package.
@@ -33,7 +33,7 @@ import tempfile
 import traceback
 from pathlib import Path
 
-from . import fmod, il2cpp, steam, steam_interop, tools
+from . import fmod, il2cpp, steam, steam_interop, tools, unity_players
 from .assemble import Template, TemplateError
 from .inspect_game import InputError, blockers, inspect
 from .report import code_patcher_note, known_plugins, plugin_notes
@@ -43,7 +43,7 @@ STEAM_URL = "https://github.com/rlabrecque/Steamworks.NET/releases"
 FMOD_URL = "https://www.fmod.com/download"
 UNITY_URL = "https://unity.com/download"
 USAGE = ("Usage: python3 -m gameport.preflight <Windows game folder> [--config FILE] [--json], or "
-         "python3 -m gameport.preflight --install-package steam|fmod <file or folder> [--json]")
+         "python3 -m gameport.preflight --install-package steam|fmod|unity_player <file or folder> [--json]")
 
 
 class MissingPackagesError(ToolError):
@@ -109,7 +109,7 @@ def check_tools(profile, config):
     is_il2cpp = backend == "il2cpp"
     support = f"Mac Build Support ({'IL2CPP' if is_il2cpp else 'Mono'})"
     unity = template = None
-    status, summary, detail = "missing", None, None
+    status, summary, detail, player_action = "missing", None, None, None
     how = (f"In Unity Hub, go to Installs > Install Editor, choose exactly {version} (older versions are under "
            f"Archive) and tick '{support}'.")
     try:  # a Unity install on this Mac (Unity Hub, local.json, or a player downloaded earlier)
@@ -141,14 +141,22 @@ def check_tools(profile, config):
             summary = (f"Unity {version}'s Mac player will be downloaded from Unity when you convert ({support}, "
                        f"{size}once for this Unity version). No Unity Editor needed.")
             unity = template = None
+            if state == "download":
+                player_action = _action(
+                    "unity_player", "Use Downloaded Package…",
+                    f"Already have {Path(info['url']).name}? Choose it instead of downloading it again. Download… "
+                    "gets it with your web browser.", url=info["url"], accept_extensions=["pkg"])
         elif state == "offline":
             status, detail = "warning", f"{info} (before that: {detail})"
             summary = (f"Unity {version}'s Mac player ({support}) will be downloaded when you convert, but Unity "
                        f"can't be reached right now.")
             unity = template = None
+            name = f"UnitySetup-Mac-{'IL2CPP' if is_il2cpp else 'Mono'}-Support-for-Editor-{version}.pkg"
+            player_action = _action("unity_player", "Use Downloaded Package…",
+                                    f"Already have {name}? Choose it instead.", accept_extensions=["pkg"])
     needs = [_need("unity", f"Unity {version} ({support.replace(' (', ' - ').rstrip(')')})", "tool", status, summary,
-                   detail, version, action=_action("unity", "Install in Unity Hub", how, UNITY_URL)
-                   if status == "missing" else None)]
+                   detail, version, action=player_action or (_action("unity", "Install in Unity Hub", how, UNITY_URL)
+                                                             if status == "missing" else None))]
     needs.append(_tool("hlslcc", "Shader translator (HLSLcc)", find_hlslcc, "Build Shader Translator"))
     if is_il2cpp:  # the API list comes with the Unity install, or is downloaded when converting (il2cpp_api.py)
         needs.append(_tool("il2cpp_toolchain", "IL2CPP code translator",
@@ -340,11 +348,13 @@ def install_package(kind, src_path, dest_dir=None):
     """Copy a downloaded Mac package ("steam" or "fmod") to where conversions look for it, after checking that it is
     one and has Apple Silicon code. A copy of the same name is replaced. Raises ValueError (a message for the user),
     with nothing written, for anything else."""
-    if kind not in ("steam", "fmod"):
-        raise ValueError(f"Unknown kind of package: {kind} (it is steam or fmod).")
+    if kind not in ("steam", "fmod", "unity_player"):
+        raise ValueError(f"Unknown kind of package: {kind} (it is steam, fmod or unity_player).")
     src = Path(src_path).expanduser().absolute()
     if not src.exists():
         raise ValueError(f"{src} doesn't exist.")
+    if kind == "unity_player":
+        return install_unity_player(src)
     dest = Path(dest_dir) if dest_dir is not None else tools.package_dir(kind)
     with tempfile.TemporaryDirectory() as tmp:
         name, version = (_steam_package if kind == "steam" else _fmod_package)(src, Path(tmp) / "package")
@@ -352,6 +362,23 @@ def install_package(kind, src_path, dest_dir=None):
         shutil.rmtree(dest / ".extracted" / Path(name).stem, ignore_errors=True)
     return {"ok": True, "kind": kind, "installed_to": str(_copy_in(src, dest, name)), "version": version,
             "source": name}
+
+
+def install_unity_player(src):
+    """Add the Mac player from a Mac Build Support .pkg the user downloaded (instead of the conversion downloading
+    it): checked against Unity's size and MD5 when Unity can be asked, then expanded into the players folder like a
+    download (unity_players.add_package). The .pkg itself is only read."""
+    version, backend = unity_players.package_info(src)
+    try:
+        record = unity_players.release(version, tools.downloader(60))
+    except unity_players.PlayerError:
+        record = None  # offline: the package's own contents are still checked (it must have the arm64 player)
+    try:
+        target = unity_players.add_package(src, version, backend, record=record)
+    except unity_players.PlayerError as exc:
+        raise ValueError(str(exc))
+    return {"ok": True, "kind": "unity_player", "installed_to": str(target), "version": version, "source": src.name,
+            "checked_with_unity": record is not None}
 
 
 def _steam_package(src, tmp):
@@ -509,7 +536,7 @@ def main(argv=None):
         ap.add_argument("input", nargs="?", help="the Windows game folder")
         ap.add_argument("--config")
         ap.add_argument("--json", action="store_true", help="print one JSON object")
-        ap.add_argument("--install-package", nargs=2, metavar=("steam|fmod", "PATH"),
+        ap.add_argument("--install-package", nargs=2, metavar=("steam|fmod|unity_player", "PATH"),
                         help="add a downloaded Steamworks.NET or FMOD for Unity package")
         args = ap.parse_args(argv)
         if bool(args.input) == bool(args.install_package):
