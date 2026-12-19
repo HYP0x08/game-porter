@@ -13,6 +13,9 @@ that folder is set (paths.py):
                                                                   tools/typetree-dumps or the data folder's)
    "typetree_dumps_download": false,                              optional: don't download a missing one from
                                                                   TypeTreeDumps (it is by default, once)
+   "unity_download": false,                                       optional: don't download Mac Build Support or
+                                                                  the IL2CPP API list for a version with no Unity
+                                                                  install (unity_players.py, il2cpp_api.py)
    "video_shaders": {"6000.0.61f1": "/path/to/Mac/unity_builtin_extra"},  optional: overrides the Mac video
                                                                   shader that the user's Unity makes (video_shader.py)
    "steam_mac_dylib": "/path/to/libsteam_api.dylib",              optional: see find_steam_mac_libraries
@@ -33,7 +36,8 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-from .assemble import PLAYER_ONLY_MARKER
+from . import unity_players
+from .assemble import PLAYER_ONLY_MARKER, Template, TemplateError
 from .fmod import CORE_BUNDLES, bundle_binary, bundles_in, extract_bundles_from_unitypackage
 from .layouts import DumpLayouts, LayoutError, Layouts
 from .paths import REPO, data_dir, data_path, tool_path
@@ -113,6 +117,11 @@ def unity_installs(config):
         contents = player_only_install(version, entry)
         if contents is not None:
             found.setdefault(version, contents)
+    for version, support in unity_players.cached_versions().items():  # downloaded by ensure_unity
+        if version not in found:
+            contents = player_only_install(version, {"player": support, "build": unity_players.changeset(version)})
+            if contents is not None:
+                found[version] = contents
     for contents in sorted(glob.glob(HUB)) + list(config.get("unity_roots", [])):
         contents = Path(contents)
         try:
@@ -192,6 +201,57 @@ def download_typetree_dump(version, folder, log=print, fetch=None, timeout=300):
     finally:
         if os.path.exists(tmp):
             os.remove(tmp)
+
+
+def downloader(timeout=3600):
+    """fetch(url, dst) for the download modules (unity_players, il2cpp_api): _fetch with a long time limit."""
+    return lambda url, dst: _fetch(url, dst, timeout)
+
+
+def has_backend(unity_contents, backend):
+    """True when this Unity install has the arm64 Mac player for `backend` ("mono" or "il2cpp")."""
+    try:
+        Template(unity_contents, backend)
+        return True
+    except (TemplateError, OSError, KeyError, ValueError, plistlib.InvalidFileException):
+        return False
+
+
+def downloads_allowed(config):
+    return config.get("unity_download", True) is not False
+
+
+def ensure_unity(version, config, backend, log=print, fetch=None):
+    """(Unity.app/Contents, how) for Unity `version` with the arm64 Mac player for `backend`: an install on this
+    Mac ("installed"), or else Mac Build Support downloaded from Unity once ("downloaded"; unity_players.py), unless
+    local.json has "unity_download": false. Raises ToolError."""
+    module = "IL2CPP" if backend == "il2cpp" else "Mono"
+    installed = unity_installs(config).get(version)
+    if installed is not None and has_backend(installed, backend):
+        return installed, "installed"
+    if not downloads_allowed(config):
+        return find_unity(version, config, module), "installed"
+    try:
+        support = unity_players.ensure(version, backend, fetch or downloader(), log=log)
+    except unity_players.PlayerError as exc:
+        raise ToolError(f"{exc} Or install Unity {version} with Mac Build Support ({module}) in Unity Hub.")
+    contents = player_only_install(version, {"player": support, "build": unity_players.changeset(version)})
+    return contents, "downloaded"
+
+
+def plan_unity(version, config, backend, fetch=None):
+    """For the requirement check, without downloading a player: ("installed", contents), ("download", {"size", ...}),
+    ("offline", reason) when Unity can't be asked now, or ("missing", reason)."""
+    installed = unity_installs(config).get(version)
+    if installed is not None and has_backend(installed, backend):
+        return "installed", installed
+    if not downloads_allowed(config):
+        return "missing", "downloading Unity's Mac players is off (unity_download in local.json)"
+    try:
+        return "download", unity_players.plan(version, backend, fetch or downloader(60))
+    except unity_players.PlayerError as exc:
+        text = str(exc)
+        return ("missing" if "doesn't list" in text or "no Mac Build Support" in text else "offline"), text
 
 
 def find_layouts(unity_contents, config=None, log=print):

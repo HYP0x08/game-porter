@@ -102,21 +102,30 @@ def result(profile, requirements):
 
 
 def check_tools(profile, config):
-    """(requirements, Template or None) for Unity, the shader translator and, for IL2CPP, the code translator."""
-    version, is_il2cpp = profile["unity"], profile["backend"] == "il2cpp"
+    """(requirements, Template or None) for Unity, the shader translator and, for IL2CPP, the code translator.
+    Unity's Mac player comes from a Unity install, or is downloaded from Unity when converting (Mac Build Support
+    only, no Editor: tools.ensure_unity); this check only asks Unity what that download is."""
+    version, backend = profile["unity"], profile["backend"]
+    is_il2cpp = backend == "il2cpp"
     support = f"Mac Build Support ({'IL2CPP' if is_il2cpp else 'Mono'})"
     unity = template = None
-    summary = detail = None
+    status, summary, detail = "missing", None, None
     how = (f"In Unity Hub, go to Installs > Install Editor, choose exactly {version} (older versions are under "
            f"Archive) and tick '{support}'.")
-    try:
+    try:  # a Unity install on this Mac (Unity Hub, local.json, or a player downloaded earlier)
         unity = find_unity(version, config, "IL2CPP" if is_il2cpp else "Mono")
-        template = Template(unity, profile["backend"])
+        template = Template(unity, backend)
         layouts = find_layouts(unity, config, log=lambda message: print(message, file=sys.stderr))
-        detail = str(unity) if not template.player_only else f"{unity} (player-only; layouts {layouts.origin})"
+        status = "ready"
+        if template.player_only:
+            summary = f"Unity {version}'s Mac player ({support}) is here (no Unity Editor needed)."
+            detail = f"{unity} (player-only; layouts {layouts.origin})"
+        else:
+            summary, detail = f"Unity {version} with {support} is installed.", str(unity)
     except TemplateError as exc:
         summary, detail = f"Unity {version} is installed, but its {support} is missing.", str(exc)
         how = f"In Unity Hub, go to Installs, open the menu next to {version}, choose Add modules and tick '{support}'."
+        template = None
     except ToolError as exc:
         detail = str(exc)
         if unity is None:
@@ -124,13 +133,27 @@ def check_tools(profile, config):
         else:
             summary = f"The Unity {version} on this Mac is incomplete or can't be read."
             how = f"In Unity Hub, remove Unity {version} and install it again with '{support}'."
-    needs = [_need("unity", f"Unity {version} ({support.replace(' (', ' - ').rstrip(')')})", "tool",
-                   "missing" if summary else "ready", summary or f"Unity {version} with {support} is installed.",
-                   detail, version, action=_action("unity", "Install in Unity Hub", how, UNITY_URL) if summary else None)]
+    if status == "missing" and tools.downloads_allowed(config):  # else: Mac Build Support from Unity, no Editor
+        state, info = tools.plan_unity(version, config, backend)
+        if state in ("download", "installed"):
+            size = f"{info['size'] / 1e6:,.0f} MB, " if state == "download" and info.get("size") else ""
+            status, detail = "ready", (info["url"] if state == "download" else str(info))
+            summary = (f"Unity {version}'s Mac player will be downloaded from Unity when you convert ({support}, "
+                       f"{size}once for this Unity version). No Unity Editor needed.")
+            unity = template = None
+        elif state == "offline":
+            status, detail = "warning", f"{info} (before that: {detail})"
+            summary = (f"Unity {version}'s Mac player ({support}) will be downloaded when you convert, but Unity "
+                       f"can't be reached right now.")
+            unity = template = None
+    needs = [_need("unity", f"Unity {version} ({support.replace(' (', ' - ').rstrip(')')})", "tool", status, summary,
+                   detail, version, action=_action("unity", "Install in Unity Hub", how, UNITY_URL)
+                   if status == "missing" else None)]
     needs.append(_tool("hlslcc", "Shader translator (HLSLcc)", find_hlslcc, "Build Shader Translator"))
-    if is_il2cpp:  # without the Unity install, the parts that don't depend on it
+    if is_il2cpp:  # the API list comes with the Unity install, or is downloaded when converting (il2cpp_api.py)
         needs.append(_tool("il2cpp_toolchain", "IL2CPP code translator",
-                           lambda: il2cpp.find_toolchain(unity, version) if unity else il2cpp.find_build_tools(),
+                           lambda: il2cpp.find_toolchain(unity, version)
+                           if unity and not tools.is_player_only(unity) else il2cpp.find_build_tools(),
                            "Set Up Code Translator"))
     return needs, template
 

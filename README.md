@@ -45,26 +45,32 @@ Other games may work, or may be missing something. The report says what. IL2CPP 
 - An Apple Silicon Mac with macOS 13 or newer.
 - Python 3.10 or newer, or 3.11 or newer for IL2CPP games: `brew install python`, or from [python.org](https://www.python.org/downloads/).
 - Apple's Command Line Tools: `xcode-select --install`.
-- The **exact** Unity version of the game, from [Unity Hub](https://unity.com/download), with *Mac Build Support (Mono)* or *(IL2CPP)*. The checklist tells you which. Games with built-in videos also need an activated Unity license (Personal is enough).
+- Nothing from Unity to install by hand: the Mac player of the game's exact Unity version is downloaded from Unity when needed (see below). A Unity install from [Unity Hub](https://unity.com/download) with *Mac Build Support (Mono)* or *(IL2CPP)* is still used when it is there, and games with built-in videos need one (with an activated license, Personal is enough) for their Mac video shader.
 - For Steam games, a [Steamworks.NET](https://github.com/rlabrecque/Steamworks.NET/releases) `.unitypackage`. For FMOD games, an [FMOD for Unity](https://www.fmod.com/download) `.unitypackage`. The checklist names the version and adds the file for you.
 
-### Without the Unity Editor (Mono games)
+### Without the Unity Editor
 
-A Mono game can use *Mac Build Support (Mono)* alone instead of the whole Unity install:
+When this Mac has no Unity install of the game's exact version, the conversion downloads what it needs, once per
+Unity version, and keeps it in `tools/` (the standalone app: `~/Library/Application Support/Game Porter/`):
 
-1. Download `UnitySetup-Mac-Mono-Support-for-Editor-<version>.pkg` for the game's exact version (from that version's
-   release page) and expand it without installing it: `pkgutil --expand-full <that .pkg> ~/Unity/mac-mono-<version>`.
-2. Add it to `local.json`: `{"unity_players": {"<version>": "~/Unity/mac-mono-<version>"}}`.
+- **The Mac player**: only *Mac Build Support (Mono)* or *(IL2CPP)*, about 0.7 GB, not the Editor. Unity's public
+  Release API gives the version's package and its MD5; the package comes from Unity's download server, is checked
+  and expanded with `pkgutil` (nothing is installed) into `unity-players/<version>/`.
+- **The object layouts** (a few MB) from [TypeTreeDumps](https://github.com/AssetRipper/TypeTreeDumps).
+- **For IL2CPP games, the list of IL2CPP API functions** (a few KB) from
+  [Il2CppVersions](https://github.com/nneonneo/Il2CppVersions). When the exact version isn't there yet, the newest
+  earlier release of the same major.minor is used, and only if it declares every `il2cpp_*` function the game's
+  `GameAssembly.dll` exports.
 
-The first check of a game with that version downloads its object layouts (a few MB) from
-[TypeTreeDumps](https://github.com/AssetRipper/TypeTreeDumps) into `tools/typetree-dumps/` (the standalone app:
-`~/Library/Application Support/Game Porter/typetree-dumps/`), checks the file and keeps it for next time.
-`"typetree_dumps_download": false` in `local.json` turns that off; the message then says how to download it by hand.
+The checklist says what will be downloaded and how big it is. Nothing from Unity or these projects is shipped with
+Game Porter. `"unity_download": false` in `local.json` turns the player and API downloads off (the checklist then
+asks for Unity Hub, as before), `"typetree_dumps_download": false` the layout download. `"unity_players":
+{"<version>": "<folder>"}` uses a Mac Build Support package you expanded yourself.
 
-What is missing without the Editor: the Mac .NET class libraries (the game keeps its own Windows ones, which most
-games don't notice; the report warns), and making the Mac video shader for games with built-in videos.
-IL2CPP games still need the full install. Every conversion still round-trips the game's own objects with the
-layouts before converting anything, so a wrong layout file stops the conversion instead of breaking the game.
+What is missing without the Editor: the Mac .NET class libraries of Mono games (the game keeps its own Windows
+ones, which most games don't notice; the report warns), and making the Mac video shader for games with built-in
+videos. Every conversion still round-trips the game's own objects with the layouts before converting anything, so
+a wrong layout file stops the conversion instead of breaking the game.
 
 ## Quick start
 

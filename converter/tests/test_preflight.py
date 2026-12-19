@@ -70,10 +70,10 @@ class PreflightTest(unittest.TestCase):
             (game / "Game_Data" / rel).write_bytes(content)
         return game
 
-    def check(self, *args, **kw):
+    def check(self, *args, config=None, **kw):
         game = self.game(*args, **kw)
         before = snapshot(game)
-        answer = preflight.preflight(game, {})
+        answer = preflight.preflight(game, config or {})
         self.assertEqual(snapshot(game), before)  # the input is never touched
         self.check_shape(answer)
         return answer
@@ -148,7 +148,8 @@ class ToolTests(PreflightTest):
 
     def test_missing_unity_is_an_action_and_the_packages_are_still_listed(self):
         self.find_unity.side_effect = ToolError("This game needs Unity. Installed: none.")
-        answer = self.check([STUDIO_DLL, "Plugins/AkSoundEngine.dll"], "il2cpp")
+        # with downloading on, the player would come from Unity instead (tests/test_unity_downloads.py)
+        answer = self.check([STUDIO_DLL, "Plugins/AkSoundEngine.dll"], "il2cpp", config={"unity_download": False})
         self.assertEqual((answer["ok"], answer["can_override"]), (False, False))
         unity = self.need(answer, "unity")
         self.assertEqual((unity["kind"], unity["version_needed"]), ("tool", UNITY))
@@ -162,7 +163,7 @@ class ToolTests(PreflightTest):
 
     def test_unity_without_mac_build_support(self):
         shutil.rmtree(self.unity / "PlaybackEngines/MacStandaloneSupport/Variations")
-        unity = self.need(self.check(), "unity")
+        unity = self.need(self.check(config={"unity_download": False}), "unity")
         self.assertEqual(unity["status"], "missing")
         self.assertIn("Add modules", unity["action"]["instructions"])
         self.assertIn("Mac Build Support (Mono)", unity["summary"])

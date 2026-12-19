@@ -230,9 +230,16 @@ def summarize(report):
 def _built(report, p, game):
     steps = {s["name"]: s for s in report["steps"]}
     files = file_counts(report.get("manifest", {}))
+    tools = steps.get("tools") or {}
+    source = ("downloaded from Unity (Mac Build Support only, no Unity Editor needed)"
+              if tools.get("unity_source") == "downloaded" or "player-only" in str(tools.get("layouts", ""))
+              else "from your Unity install")
     did = [f"Copied {files['unchanged']:,} of the game's {files['game']:,} files exactly as they are.",
-           f"Used Unity's own Mac player (Unity {p['unity']}) from your Unity install in place of the Windows one, "
+           f"Used Unity's own Mac player (Unity {p['unity']}) {source} in place of the Windows one, "
            f"including the Mac versions of {_n(files['mac'], 'engine and runtime file')}."]
+    if tools.get("il2cpp_api", "").startswith("Il2CppVersions"):
+        did.append(f"Took the list of Unity's IL2CPP functions from {tools['il2cpp_api']} (github.com/nneonneo/"
+                   "Il2CppVersions), checked against the functions the game's GameAssembly.dll exports.")
     code = steps.get("code")
     if code:
         did.append(f"Translated the game's code (GameAssembly.dll: {code['functions']:,} functions of Windows PC "

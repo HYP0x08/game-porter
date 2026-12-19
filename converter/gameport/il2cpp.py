@@ -17,7 +17,9 @@ import sys
 import time
 from pathlib import Path
 
+from . import il2cpp_api
 from .paths import CONVERTER_ROOT, REPO, data_dir
+from .steam import pe_exports
 from .tools import ToolError
 
 LIFT = CONVERTER_ROOT / "il2cpp" / "lift"
@@ -104,14 +106,26 @@ def find_build_tools(lift_python=None):
     raise ToolError(NO_LIFTER_PYTHON if bundled_pydeps() and not lift_python else NO_LIFTER)
 
 
-def find_toolchain(unity_contents, version, lift_python=None):
-    """find_build_tools() plus "api_header" from the game's Unity install, or ToolError saying what to install."""
+def find_toolchain(unity_contents, version, lift_python=None, game_assembly=None, fetch=None, log=print):
+    """find_build_tools() plus "api_header": il2cpp-api-functions.h from the game's Unity install, or, when that has
+    none (Mac Build Support without the Editor) and `fetch` is given, the version's API list from Il2CppVersions
+    checked against `game_assembly`'s exports (il2cpp_api.py). ToolError says what is missing."""
     found = find_build_tools(lift_python)
     header = next((Path(unity_contents) / rel for rel in API_HEADERS if (Path(unity_contents) / rel).is_file()), None)
-    if header is None:
-        raise ToolError(f"Unity {version} is missing a file the IL2CPP translation needs ({API_HEADERS[0]}). Reinstall "
-                        "this Unity version from Unity Hub.")
-    return dict(found, api_header=str(header))
+    if header is not None:
+        return dict(found, api_header=str(header), api_source=f"Unity {version} install")
+    if fetch is not None and game_assembly is not None:
+        exports = pe_exports(game_assembly)
+        if not any(n.startswith("il2cpp_") for n in exports):
+            raise ToolError(f"{Path(game_assembly).name} exports no il2cpp_* functions, so the IL2CPP API list can't "
+                            "be checked against it.")
+        try:
+            path, source = il2cpp_api.find_header(version, exports, fetch, log=log)
+        except il2cpp_api.ApiError as exc:
+            raise ToolError(str(exc))
+        return dict(found, api_header=str(path), api_source=f"Il2CppVersions, Unity {source}")
+    raise ToolError(f"Unity {version} is missing a file the IL2CPP translation needs ({API_HEADERS[0]}). Reinstall "
+                    "this Unity version from Unity Hub.")
 
 
 def _run(argv, what, cwd, env=None):

@@ -45,9 +45,9 @@ from .inspect_game import InputError, blockers, inspect
 from .report import CONVERT_ANYWAY, _join, short, write_reports
 from .shader_model import Shader
 from .shaders import convert_file
-from .tools import (ToolError, find_fmod_mac_libraries, find_hlslcc, find_launcher, find_layouts,
-                    find_steam_mac_libraries, find_unity, find_video_shader_override, is_player_only, load_config,
-                    local_config)
+from .tools import (ToolError, downloader, downloads_allowed, ensure_unity, find_fmod_mac_libraries, find_hlslcc,
+                    find_launcher, find_layouts, find_steam_mac_libraries, find_unity, find_video_shader_override,
+                    is_player_only, load_config, local_config)
 from .typetree import SerializedFile, rewrite_file, write_object
 
 class ConversionError(Exception):
@@ -195,18 +195,30 @@ def convert(input_path, output_dir, config=None, log=print, progress=None, shade
         config = config if config is not None else load_config()
         is_il2cpp = profile["backend"] == "il2cpp"
         module = "IL2CPP" if is_il2cpp else "Mono"
-        unity = find_unity(profile["unity"], config, module)
-        try:
+        downloading = lambda message: (stage("tools", message, 0.10), log(message))
+        try:  # a Unity install on this Mac first (Unity Hub, local.json, a player downloaded earlier)
+            unity, unity_how = find_unity(profile["unity"], config, module), "installed"
             template = Template(unity, profile["backend"])
-        except TemplateError as exc:
-            raise ToolError(f"Unity {profile['unity']} is installed but its Mac Build Support ({module}) is missing "
-                            f"({exc}). Add 'Mac Build Support ({module})' to Unity {profile['unity']} in Unity Hub.")
-        toolchain = il2cpp.find_toolchain(unity, profile["unity"]) if is_il2cpp else None
+        except (ToolError, TemplateError) as exc:
+            if not downloads_allowed(config):  # as before: the user installs it in Unity Hub
+                if isinstance(exc, ToolError):
+                    raise
+                raise ToolError(f"Unity {profile['unity']} is installed but its Mac Build Support ({module}) is "
+                                f"missing ({exc}). Add 'Mac Build Support ({module})' to Unity {profile['unity']} in "
+                                "Unity Hub.")
+            # else Mac Build Support alone, downloaded from Unity once for this version (no Editor)
+            unity, unity_how = ensure_unity(profile["unity"], config, profile["backend"], log=downloading)
+            template = Template(unity, profile["backend"])
+        toolchain = il2cpp.find_toolchain(
+            unity, profile["unity"], game_assembly=profile["game_assembly"],
+            fetch=downloader() if downloads_allowed(config) else None, log=log) if is_il2cpp else None
         layouts = find_layouts(unity, config, log=log)
         hlslcc = find_hlslcc()
         checked = verify_layouts(layouts, profile["data_dir"], profile["shader_files"])
         gpu = validate.probe_gpu() if shader_check or boot_test else validate.not_probed()
-        step("tools", unity_install=str(unity), layouts=layouts.origin,
+        step("tools", unity_install=str(unity), unity_source=unity_how, layouts=layouts.origin,
+             **({"il2cpp_api": toolchain["api_source"]} if isinstance(toolchain, dict) and "api_source" in toolchain
+                else {}),
              layouts_checked_objects=checked, gpu=gpu["device"] or gpu["state"])
         if template.player_only and not is_il2cpp and template.bcl is None:
             report["warnings"].append(
